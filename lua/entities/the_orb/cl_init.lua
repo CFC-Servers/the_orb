@@ -1,12 +1,8 @@
 local IsValid = IsValid
 local CurTime = CurTime
 local DynamicLight = DynamicLight
-local EffectData = EffectData
 
-local math_Rand = math.Rand
 local math_random = math.random
-local table_insert = table.insert
-local util_Effect = util.Effect
 local sound_Play = sound.Play
 local sound_PlayFile = sound.PlayFile
 
@@ -14,11 +10,7 @@ include( "shared.lua" )
 
 ENT.EmitOnZap = "ambient/machines/thumper_hit.wav"
 ENT.LightOffset = Vector( 0, 0, 45 )
-ENT.ExplosionScale = 10 * 120
-
--- This table is only used to keep thunder sounds
--- in memory so they don't get garbage collected
-ENT.ThunderSounds = {}
+ENT.ChargeDuration = 0.2
 
 function ENT:PlayThunderSound( pos )
     local thunderIndex = math_random( 1, 3 )
@@ -27,7 +19,9 @@ function ENT:PlayThunderSound( pos )
     sound_PlayFile( thunderPath, "3d", function( audio )
         if not IsValid( audio ) then return end
         if not IsValid( self ) then return end
-        table_insert( self.ThunderSounds, audio )
+
+        -- an unreferenced sound is garbage collected before it finishes
+        timer.Simple( audio:GetLength(), function() audio:Stop() end )
 
         audio:Set3DFadeDistance( 600, 8500 )
         audio:SetVolume( 3 )
@@ -52,27 +46,10 @@ function ENT:MakeFlash( pos )
     light.r = col[1]
     light.g = col[2]
     light.b = col[3]
-    light.Brightness = 8.75
-    light.Size = self:GetRadius() * 2
+    light.Brightness = 4
+    light.Size = self:GetRadius() * 0.8
     light.DieTime = CurTime() + 0.75
     light.Decay = 850
-end
-
-function ENT:MakeHitExplosion( pos )
-    local normal = ( pos - self:GetPos() ):GetNormal()
-
-    local explosion = EffectData()
-    explosion:SetOrigin( pos )
-    explosion:SetNormal( normal )
-    explosion:SetScale( self.ExplosionScale )
-    explosion:SetRadius( self.ExplosionScale )
-
-    if ACF then
-        util_Effect( "ACF_Heat_Explosion", explosion )
-    else
-        util_Effect( "Explosion", explosion )
-        util_Effect( "HelicopterMegaBomb", explosion )
-    end
 end
 
 function ENT:Zap( target )
@@ -83,12 +60,11 @@ function ENT:Zap( target )
     self:PlayThunderSound( targetPos )
     self:PlaySparkSound( targetPos )
     self:MakeFlash( targetPos )
-    self:MakeHitExplosion( targetPos )
 end
 
 function ENT:StartZap( target )
     self:EmitSound( self.EmitOnZap, 75, 100, 1, CHAN_WEAPON )
-    timer.Simple( math_Rand( 0.05, 0.2 ), function()
+    timer.Simple( self.ChargeDuration, function()
         if not IsValid( target ) then return end
         if not IsValid( self ) then return end
         self:Zap( target )

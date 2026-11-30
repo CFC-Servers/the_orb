@@ -140,13 +140,14 @@ function ENT:MakePlayerRagdoll( ply )
     self:TossRagdoll( ragdoll, vel )
 end
 
-function ENT:BroadcastZap( target )
+function ENT:BroadcastZap( target, isDrain )
     local recipients = RecipientFilter()
     recipients:AddPVS( target:GetPos() )
 
     net.Start( "TheOrb_Zap" )
     net.WriteEntity( self )
     net.WriteEntity( target )
+    net.WriteBool( isDrain == true )
     net.Send( recipients )
 end
 
@@ -169,21 +170,22 @@ function ENT:HandlePlayerZap( ply )
     hook.Run( "PlayerDeath", ply, self, owner )
 end
 
-function ENT:Zap( target )
+function ENT:Zap( target, isDrain )
     local targetPhys = target:GetPhysicsObject()
     if IsValid( targetPhys ) then
         targetPhys:EnableMotion( false )
     end
 
-    if target:IsPlayer() then
+    if not target.IsOrb then
         target.ZapBuzzSound = target:StartLoopingSound( "ambient/levels/citadel/zapper_ambient_loop1.wav" )
-        target:Lock()
     end
+
+    if target:IsPlayer() then target:Lock() end
 
     timer.Simple( 0.1, function()
         if not IsValid( self ) then return end
         if not IsValid( target ) then return end
-        self:BroadcastZap( target )
+        self:BroadcastZap( target, isDrain )
     end )
 
     local targetPos = target:GetPos()
@@ -195,14 +197,18 @@ function ENT:Zap( target )
 
     timer.Simple( 0.4, function()
         if not IsValid( target ) then return end
+
+        if target.ZapBuzzSound then
+            target:StopLoopingSound( target.ZapBuzzSound )
+        end
+
         if target:IsPlayer() then
             target:UnLock()
-            if target.ZapBuzzSound then
-                target:StopLoopingSound( target.ZapBuzzSound )
-            end
 
             if IsValid( self ) then
                 self:HandlePlayerZap( target )
+            else
+                target.GotZapped = nil
             end
 
             return
@@ -230,7 +236,7 @@ function ENT:Think()
 
     for i = 1, nearbyCount do
         if zapCount >= maxZapsThisTime then
-            return
+            break
         end
 
         local ent = nearby[i]

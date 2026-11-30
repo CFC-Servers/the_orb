@@ -18,6 +18,21 @@ local function setWeapon( ply, orb )
     ply:SelectWeapon( "none" )
 end
 
+local function stopGazing( ply )
+    ply.TargetingOrb = nil
+    ply.StartedGazing = nil
+    ply.IsGazing = nil
+
+    if ply.OrbLocked then ply:UnLock() end
+    ply.OrbLocked = false
+
+    if ply.ScreamLoop then ply:StopLoopingSound( ply.ScreamLoop ) end
+    ply.ScreamLoop = nil
+
+    ply:SetNW2Bool( "TheOrb_IsGazing", false )
+    ply:SetNW2Float( "TheOrb_StartedGazing", 0 )
+end
+
 -- TODO:
 -- the nwfloat "StartedGazing" means 'when the player passed the minGazeDuration threshold'
 -- but the ply.StartedGazing var means 'when the player originally looked at the orb'
@@ -61,7 +76,7 @@ local function handlePlayerView( ply )
 
             if intensity >= 1 then
                 -- Distribute Judgement
-                target:Zap( ply )
+                target:Zap( ply, true )
 
                 ply.TargetingOrb = nil
                 ply.StartedGazing = nil
@@ -74,6 +89,8 @@ local function handlePlayerView( ply )
                 ply.ScreamLoop = nil
 
                 timer.Simple( 0.15, function()
+                    if not IsValid( ply ) then return end
+
                     ply:SetNW2Bool( "TheOrb_IsGazing", false )
                     ply:SetNW2Float( "TheOrb_StartedGazing", 0 )
                     ply:SetNW2Entity( "TheOrb_GazingAt", nil )
@@ -102,18 +119,7 @@ local function handlePlayerView( ply )
 
     if wasTargetingOrb and not isTargetingOrb then
         -- Stopped looking at an orb
-        ply.TargetingOrb = nil
-        ply.StartedGazing = nil
-        ply.IsGazing = nil
-
-        if ply.OrbLocked then ply:UnLock() end
-        ply.OrbLocked = false
-
-        if ply.ScreamLoop then ply:StopLoopingSound( ply.ScreamLoop ) end
-        ply.ScreamLoop = nil
-
-        ply:SetNW2Bool( "TheOrb_IsGazing", false )
-        ply:SetNW2Float( "TheOrb_StartedGazing", 0 )
+        stopGazing( ply )
         return
     end
 
@@ -141,6 +147,10 @@ end )
 
 hook.Add( "TheOrb_LastOrbRemoved", "TheOrb_LastOrbRemoved", function()
     hook.Remove( "Think", "TheOrb_Think" )
+
+    for _, ply in ipairs( player.GetAll() ) do
+        stopGazing( ply )
+    end
 end )
 
 hook.Add( "EntityTakeDamage", "TheOrb_Revenge", function( ent, dmg )
