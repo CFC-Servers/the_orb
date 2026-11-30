@@ -8,6 +8,9 @@ local util_ScreenShake = util.ScreenShake
 local table_insert = table.insert
 
 local math_max = math.max
+local math_abs = math.abs
+local math_ceil = math.ceil
+local math_Rand = math.Rand
 local math_rad = math.rad
 local math_sin = math.sin
 local math_cos = math.cos
@@ -56,9 +59,11 @@ local cam_Start3D2D = cam.Start3D2D
 local colorBlack = Color( 0, 0, 0 )
 local vecZero = Vector( 0, 0, 0 )
 
-local peakBrightness = -0.2
-local peakContrast = 1.03
 local peakVolume = 8
+local screamSoundPath = "ambient/levels/citadel/citadel_ambient_scream_loop1.wav"
+local chantStartVolume = 0.1
+local chantFadeDuration = 0.5
+local chantFullVolumeDistance = 3000
 local peakLightShake = 4.5
 local peakHeavyShake = 4
 
@@ -75,24 +80,35 @@ local lineworldModelMat = Material( "models/shadertest/shader4" )
 -- TODO: Make this var shared somehow
 local maxGazeDuration = 21.15
 
-local baseTable = {
-    ["$pp_colour_addr"] = 0,
-    ["$pp_colour_addg"] = 0,
-    ["$pp_colour_addb"] = 0,
-    ["$pp_colour_brightness"] = normalBrightness,
-    ["$pp_colour_contrast"] = 1,
-    ["$pp_colour_colour"] = normalColor,
-    ["$pp_colour_mulr"] = 0,
-    ["$pp_colour_mulg"] = 0,
-    ["$pp_colour_mulb"] = 0
-}
-
-local currentTable = table.Copy( baseTable )
+local beamPointSpacing = 80
+local beamCenterWidth = 32
+local beamMinJitter = 2.45
+local beamMaxJitter = 7.7
+local playerEyeDrop = Vector( 0, 0, 10 )
 
 local chantSound
 local screamSound
 local passiveNoise
-local ourOrb
+
+local function gazeBeamPoints( orb, ply )
+    local startPos = orb:GetPos()
+    local endPos = ply:EyePos() - playerEyeDrop
+
+    local distance = startPos:Distance( endPos )
+    local gapCount = math_max( 1, math_ceil( distance / beamPointSpacing ) )
+    local points = { startPos }
+
+    for i = 1, gapCount - 1 do
+        local onLine = LerpVector( i / gapCount, startPos, endPos )
+        local jitter = VectorRand() * math_Rand( beamMinJitter, beamMaxJitter )
+
+        table_insert( points, onLine + jitter )
+    end
+
+    table_insert( points, endPos )
+
+    return points
+end
 
 local function resetStencils()
     render_SetStencilWriteMask( 0xFF )
@@ -152,7 +168,10 @@ local function makeRift( radius, seg, existingPoly, shapeSeed, timeFactor )
         local amplitude1 = 0.1 + 0.2 * math_random()
         local amplitude2 = 0.1 + 0.2 * math_random()
 
-        segRadius = segRadius * ( 1 + amplitude1 * math_sin( frequency1 * a + timeFactor ) ) * ( 1 + amplitude2 * math_cos( frequency2 * a + timeFactor ) )
+        local wave1 = 1 + amplitude1 * math_sin( frequency1 * a + timeFactor )
+        local wave2 = 1 + amplitude2 * math_cos( frequency2 * a + timeFactor )
+
+        segRadius = segRadius * wave1 * wave2
 
         if existingPoly then
             cir[i + 2] = {
@@ -215,14 +234,25 @@ end
 local isDrawingLineWorld = false
 local renderViewParams = { drawviewmodel = false, drawhud = false, }
 
-local lineWorldRT = GetRenderTargetEx(
-    "the_orb_lineworld", ScrW(), ScrH(),
-    RT_SIZE_OFFSCREEN,
-    MATERIAL_RT_DEPTH_SHARED,
-    0,
-    0,
-    IMAGE_FORMAT_RGBA8888
-)
+local function createLineWorldRT()
+    local width = ScrW()
+    local height = ScrH()
+
+    return GetRenderTargetEx(
+        "the_orb_lineworld_" .. width .. "x" .. height, width, height,
+        RT_SIZE_OFFSCREEN,
+        MATERIAL_RT_DEPTH_SHARED,
+        0,
+        0,
+        IMAGE_FORMAT_RGBA8888
+    )
+end
+
+local lineWorldRT = createLineWorldRT()
+
+hook.Add( "OnScreenSizeChanged", "TheOrb_ResizeLineWorld", function()
+    lineWorldRT = createLineWorldRT()
+end )
 
 local function drawOrbOverlay( orb, intensity )
     if isDrawingLineWorld then return end
@@ -312,17 +342,8 @@ local function drawOrbOverlay( orb, intensity )
     cam_End3D2D()
 end
 
-local function updateEffectTable( intensity )
+local function updateBloom( intensity )
     local isLocked = intensity > 0.88
-
-    local contrast = isLocked and 1 or 1 + ( peakContrast * intensity )
-    rawset( currentTable, "$pp_colour_contrast", contrast )
-
-    local brightness = isLocked and ( peakBrightness * 0.25 ) or peakBrightness * intensity
-    rawset( currentTable, "$pp_colour_brightness", brightness )
-
-    local color = isLocked and 1 or math.max( 0.75, 1 - intensity )
-    rawset( currentTable, "$pp_colour_colour", color )
 
     bloomDarken = isLocked and 0.4 or 1 - ( 0.85 * intensity )
     bloomMultiply = isLocked and 2.75 or 2 * intensity
@@ -333,7 +354,9 @@ end
 
 local function adjustForGaze( intensity )
     if chantSound then
-        chantSound:SetPos( LocalPlayer():GetPos() )
+        local orb = LocalPlayer():GetNW2Entity( "TheOrb_GazingAt" )
+        if IsValid( orb ) then chantSound:SetPos( orb:GetPos() ) end
+
         chantSound:SetVolume( intensity * peakVolume )
     end
 
@@ -359,6 +382,46 @@ local function adjustForGaze( intensity )
 end
 
 local isGazing = false
+local fadingChant
+
+local function fadeOutChant( audio )
+    if IsValid( fadingChant ) then fadingChant:Stop() end
+    fadingChant = audio
+
+    local startVolume = audio:GetVolume()
+    local startTime = RealTime()
+
+    timer.Create( "TheOrb_ChantFade", 0, 0, function()
+        local remaining = 1 - ( RealTime() - startTime ) / chantFadeDuration
+
+        if remaining > 0 and IsValid( audio ) then
+            audio:SetVolume( startVolume * remaining )
+            return
+        end
+
+        if IsValid( audio ) then audio:Stop() end
+        timer.Remove( "TheOrb_ChantFade" )
+    end )
+end
+
+local function playChant( audio )
+    if not IsValid( audio ) then return end
+
+    if not isGazing then
+        audio:Stop()
+        return
+    end
+
+    if chantSound then chantSound:Stop() end
+    chantSound = audio
+
+    local orb = LocalPlayer():GetNW2Entity( "TheOrb_GazingAt" )
+    if IsValid( orb ) then audio:SetPos( orb:GetPos() ) end
+
+    audio:Set3DFadeDistance( chantFullVolumeDistance, 0 )
+    audio:SetVolume( chantStartVolume )
+    audio:Play()
+end
 
 local function checkIsGazing()
     if not IsValid( LocalPlayer() ) then return end
@@ -366,10 +429,7 @@ local function checkIsGazing()
     local target = LocalPlayer():GetEyeTrace().Entity
     local isLooking = target and target.IsOrb
 
-    local gazing = hasFlag and isLooking
-    if gazing then ourOrb = target end
-
-    return gazing
+    return hasFlag and isLooking
 end
 
 local function gazeIntensity( ply )
@@ -410,15 +470,12 @@ local function screenEffects()
         return
     end
 
-    -- _G.DrawColorModify( currentTable )
     local intensity = gazeIntensity()
-    -- local sobel = 1 - intensity
-    -- _G.DrawSobel( sobel )
 
     if intensity > 0.88 then
-        _G.DrawSharpen( 3, 2 )
+        DrawSharpen( 3, 2 )
     else
-        _G.DrawBloom( bloomDarken, bloomMultiply, 12, 9, bloomPasses, bloomColorMultiply, bloomR, 0.25, 0.25 )
+        DrawBloom( bloomDarken, bloomMultiply, 12, 9, bloomPasses, bloomColorMultiply, bloomR, 0.25, 0.25 )
     end
 end
 
@@ -437,24 +494,18 @@ local function drawGazingPlayer( ply )
         if ply == LocalPlayer() then
             drawOrbOverlay( orb, intensity )
         else
-            local segments = generateSegments( orb, ply, 0.6, 0.35 )
-            local segmentCount = #segments
+            local points = gazeBeamPoints( orb, ply )
+            local pointCount = #points
+            local middle = pointCount / 2
 
-            render_StartBeam( segmentCount )
+            render_StartBeam( pointCount )
             render_SetMaterial( beamMat )
 
-            for i = 1, segmentCount do
-                local segment = rawget( segments, i )
-                local distanceFromCenter
-                if i > segmentCount / 2 then
-                    distanceFromCenter = i - segmentCount / 2
-                else
-                    distanceFromCenter = segmentCount / 2 - i
-                end
+            for i = 1, pointCount do
+                local offsetFromMiddle = i - middle
+                local beamWidth = beamCenterWidth - math_abs( offsetFromMiddle )
 
-                local beamWidth = 2 + ( 30 - distanceFromCenter )
-
-                render_AddBeam( segment, beamWidth, i / segmentCount )
+                render_AddBeam( points[i], beamWidth, i / pointCount, color_white )
             end
 
             render_EndBeam()
@@ -514,21 +565,16 @@ local function gazeTick()
     if wasGazing and isNowGazing then
         local intensity = gazeIntensity()
         adjustForGaze( intensity )
-        updateEffectTable( intensity )
+        updateBloom( intensity )
         return
     end
 
     if isNowGazing then
         -- just started looking
         isGazing = true
-        sound.PlayFile( "sound/the_orb/chant.mp3", "mono", function( audio )
-            if not IsValid( audio ) then return end
-            audio:SetVolume( 0.1 )
-            audio:Play()
-            chantSound = audio
-        end  )
+        sound.PlayFile( "sound/the_orb/chant.mp3", "3d mono", playChant )
 
-        screamSound = screamSound or CreateSound( LocalPlayer(), "ambient/levels/citadel/citadel_ambient_scream_loop1.wav" )
+        screamSound = screamSound or CreateSound( LocalPlayer(), screamSoundPath )
         screamSound:Stop()
 
         passiveNoise = passiveNoise or CreateSound(
@@ -543,7 +589,7 @@ local function gazeTick()
             screamSound:SetSoundLevel( 140 )
         end )
 
-        LocalPlayer():SetDSP( 16 )
+        LocalPlayer():SetDSP( 16, false )
 
         hook.Add( "CalcView", "TheOrb_Gazing", calcView )
         hook.Add( "RenderScreenspaceEffects", "TheOrb_Gazing", screenEffects )
@@ -557,17 +603,14 @@ local function gazeTick()
     else
         -- just looked away
         isGazing = false
-        hook.Remove( "SetupWorldFog", "TheOrb_Gazing" )
-        hook.Remove( "SetupSkyboxFog", "TheOrb_Gazing" )
         hook.Remove( "CalcView", "TheOrb_Gazing" )
         hook.Remove( "RenderScreenspaceEffects", "TheOrb_Gazing" )
         hook.Remove( "HUDShouldDraw", "TheOrb_Gazing" )
         hook.Remove( "PreDrawHalos", "TheOrb_Gazing" )
         timer.Remove( "TheOrb_DelayScreaming" )
-        timer.Remove( "TheOrb_Bell" )
 
         if chantSound then
-            chantSound:Stop()
+            fadeOutChant( chantSound )
             chantSound = nil
         end
 
@@ -578,10 +621,6 @@ local function gazeTick()
         baseRift = nil
         riftSeed = nil
         lastRiftUpdate = 0
-
-        if ourOrb then
-            ourOrb = nil
-        end
     end
 end
 

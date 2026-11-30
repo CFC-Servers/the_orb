@@ -1,4 +1,30 @@
 DEFINE_BASECLASS( "base_gmodentity" )
+
+---@class TheOrb : ENT
+---@field GetRadius fun( self: TheOrb ): number
+---@field SetRadius fun( self: TheOrb, radius: number )
+---@field GetEnergyColor fun( self: TheOrb ): Vector
+---@field SetEnergyColor fun( self: TheOrb, color: Vector )
+---@field SetPlayer fun( self: TheOrb, ply: Player )
+local ENT = ENT
+
+---@class Entity
+---@field IsOrb boolean?
+---@field GotZapped boolean?
+---@field ZapImmune boolean?
+---@field ZapBuzzSound integer?
+---@field DiedFromOrb boolean?
+---@field CPPIGetOwner ( fun( self: Entity ): Player? )? only present with a prop protection addon
+---@field CPPISetOwner ( fun( self: Entity, owner: Player ) )? only present with a prop protection addon
+
+---@class Player
+---@field TargetingOrb Entity?
+---@field StartedGazing number?
+---@field IsGazing boolean?
+---@field OrbLocked boolean?
+---@field ScreamLoop integer?
+---@field ZappedRagdoll Entity?
+
 ENT.Type = "anim"
 ENT.PrintName = "The Orb"
 ENT.Purpose = "???"
@@ -29,14 +55,10 @@ end
 
 function ENT:SetupDataTables()
     self:NetworkVar( "Float", 0, "Radius" )
-    self:NetworkVar( "Bool", 0, "Enabled" )
-    self:NetworkVar( "Bool", 1, "RevengeZap" )
     self:NetworkVar( "Vector", 0, "EnergyColor" )
 
     if SERVER then
         self:SetRadius( 750 )
-        self:SetEnabled( false )
-        self:SetRevengeZap( true )
         self:SetEnergyColor( Vector( 255, 0, 0 ) )
     end
 end

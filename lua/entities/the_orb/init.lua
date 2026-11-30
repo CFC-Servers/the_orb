@@ -2,16 +2,28 @@ AddCSLuaFile( "cl_init.lua" )
 AddCSLuaFile( "shared.lua" )
 include( "shared.lua" )
 
+---@class TheOrb
+local ENT = ENT
+
 local IsValid = IsValid
 local rawget = rawget
-local StartWith = string.StartWith
+local StartsWith = string.StartsWith
 local math_random = math.random
-
-local blastOffset = Vector( 0, 0, 25 )
 
 ENT.AutomaticFrameAdvance = true
 ENT.MaxZapsPerCheck = 24
-ENT.SpawnOffset = Vector( 0, 0, 50 )
+ENT.SpawnOffset = Vector( 0, 0, 175 )
+ENT.BroadcastDelay = 0.1
+ENT.KillDelay = 0.4
+ENT.KillDamage = 55000
+ENT.OrbZapDistancePerChance = 5
+ENT.ShakeAmplitude = 125
+ENT.ShakeFrequency = 25
+ENT.ShakeDuration = 0.5
+ENT.ShakeRadius = 1200
+ENT.BuzzSound = "ambient/levels/citadel/zapper_ambient_loop1.wav"
+ENT.RagdollVelocityScale = 43
+ENT.RagdollBoneJitter = 25
 ENT.ExtraRagdollVelocity = Vector( 0, 0, 2250 )
 ENT.RagdollOptions = {
     "models/Humans/Charple01.mdl",
@@ -46,14 +58,12 @@ ENT.ZapClassBlacklist = {
 function ENT:SpawnFunction( ply, tr, className )
     if not tr.Hit then return end
 
-    local spawnPos = tr.HitPos + Vector( 0, 0, 175 )
-
-    local ent = ents.Create( className )
-    ent:SetPos( spawnPos )
+    local ent = ents.Create( className ) --[[@as TheOrb]]
+    ent:SetPos( tr.HitPos + self.SpawnOffset )
     ent:SetMaterial( self.Material )
     ent:SetPlayer( ply )
 
-    if CPPI then
+    if ent.CPPISetOwner then
         ent:CPPISetOwner( ply )
     else
         ent:SetOwner( ply )
@@ -69,7 +79,7 @@ function ENT:CanZap( e )
     if e == self then return false end
     if e.ZapImmune then return false end
 
-    local orbOwner = CPPI and self:CPPIGetOwner() or self:GetOwner()
+    local orbOwner = self.CPPIGetOwner and self:CPPIGetOwner() or self:GetOwner()
     if e == orbOwner then return false end
     if e.CPPIGetOwner and e:CPPIGetOwner() == orbOwner then
         return false
@@ -86,14 +96,14 @@ function ENT:CanZap( e )
         return not IsValid( e:GetOwner() )
     end
 
-    if StartWith( eClass, "env_" ) then return false end
-    if StartWith( eClass, "func_" ) then return false end
-    if StartWith( eClass, "shadow_" ) then return false end
-    if StartWith( eClass, "info_" ) then return false end
-    if StartWith( eClass, "point_" ) then return false end
-    if StartWith( eClass, "path_" ) then return false end
-    if StartWith( eClass, "scene_" ) then return false end
-    if StartWith( eClass, "logic_" ) then return false end
+    if StartsWith( eClass, "env_" ) then return false end
+    if StartsWith( eClass, "func_" ) then return false end
+    if StartsWith( eClass, "shadow_" ) then return false end
+    if StartsWith( eClass, "info_" ) then return false end
+    if StartsWith( eClass, "point_" ) then return false end
+    if StartsWith( eClass, "path_" ) then return false end
+    if StartsWith( eClass, "scene_" ) then return false end
+    if StartsWith( eClass, "logic_" ) then return false end
 
     return true
 end
@@ -105,7 +115,8 @@ function ENT:TossRagdoll( ragdoll, vel )
         local bonePhys = ragdoll:GetPhysicsObjectNum( i )
 
         if IsValid( bonePhys ) then
-            bonePhys:SetVelocity( vel + ( VectorRand() * 25 ) )
+            local jitter = VectorRand() * self.RagdollBoneJitter
+            bonePhys:SetVelocity( vel + jitter )
         end
     end
 end
@@ -118,8 +129,8 @@ end
 function ENT:MakePlayerRagdoll( ply )
     local plyPos = ply:GetPos()
 
-    local diff = self:GetPos() - plyPos
-    local vel = -( diff * 43 ) + self.ExtraRagdollVelocity
+    local awayFromOrb = plyPos - self:GetPos()
+    local vel = awayFromOrb * self.RagdollVelocityScale + self.ExtraRagdollVelocity
 
     local ragdoll = ents.Create( "prop_ragdoll" )
     ragdoll.ZapImmune = true
@@ -135,6 +146,7 @@ function ENT:MakePlayerRagdoll( ply )
     if IsValid( ply.ZappedRagdoll ) then
         ply.ZappedRagdoll:Remove()
     end
+
     ply.ZappedRagdoll = ragdoll
 
     self:TossRagdoll( ragdoll, vel )
@@ -153,13 +165,13 @@ end
 
 function ENT:HandlePlayerZap( ply )
     local plyPos = ply:GetPos()
-    local owner = CPPI and self:CPPIGetOwner() or self:GetOwner()
+    local owner = self.CPPIGetOwner and self:CPPIGetOwner() or self:GetOwner()
 
     local dmg = DamageInfo()
     dmg:SetAttacker( owner )
     dmg:SetInflictor( self )
     dmg:SetDamageType( DMG_SHOCK + DMG_ENERGYBEAM )
-    dmg:SetDamage( 55000 )
+    dmg:SetDamage( self.KillDamage )
     dmg:SetDamagePosition( plyPos )
     dmg:SetReportedPosition( plyPos )
 
@@ -171,31 +183,40 @@ function ENT:HandlePlayerZap( ply )
 end
 
 function ENT:Zap( target, isDrain )
+    if not target.IsOrb then
+        if target.GotZapped then return end
+        target.GotZapped = true
+    end
+
     local targetPhys = target:GetPhysicsObject()
     if IsValid( targetPhys ) then
         targetPhys:EnableMotion( false )
     end
 
     if not target.IsOrb then
-        target.ZapBuzzSound = target:StartLoopingSound( "ambient/levels/citadel/zapper_ambient_loop1.wav" )
+        target.ZapBuzzSound = target:StartLoopingSound( self.BuzzSound )
     end
 
     if target:IsPlayer() then target:Lock() end
 
-    timer.Simple( 0.1, function()
+    timer.Simple( self.BroadcastDelay, function()
         if not IsValid( self ) then return end
         if not IsValid( target ) then return end
+
         self:BroadcastZap( target, isDrain )
     end )
 
-    local targetPos = target:GetPos()
-    local normal = ( self:GetPos() - targetPos ):GetNormal()
-
-    util.ScreenShake( targetPos, 125, 25, 0.5, 1200 )
+    util.ScreenShake(
+        target:GetPos(),
+        self.ShakeAmplitude,
+        self.ShakeFrequency,
+        self.ShakeDuration,
+        self.ShakeRadius
+    )
 
     if target.IsOrb then return end
 
-    timer.Simple( 0.4, function()
+    timer.Simple( self.KillDelay, function()
         if not IsValid( target ) then return end
 
         if target.ZapBuzzSound then
@@ -214,18 +235,20 @@ function ENT:Zap( target, isDrain )
             return
         end
 
-        local chance = math.random( 0, 100 )
-        if chance >= 75 and ACF_HEKill then
-            ACF_HEKill( target, normal, 25000, targetPos + blastOffset )
-        else
-            target:Remove()
-        end
+        target:Remove()
     end )
 end
 
-function ENT:Think()
-    if not IsValid( self ) then return end
+function ENT:ShouldZapNow( ent, here )
+    if not ent.IsOrb then return true end
 
+    local distance = ent:GetPos():Distance( here )
+    local chances = distance / self.OrbZapDistancePerChance
+
+    return math_random( 0, chances ) == 0
+end
+
+function ENT:Think()
     local here = self:GetPos()
     local nearby = ents.FindInSphere( here, self:GetRadius() )
     local nearbyCount = #nearby
@@ -240,17 +263,11 @@ function ENT:Think()
         end
 
         local ent = nearby[i]
+
         if not ent.GotZapped and self:CanZap( ent ) then
             zapCount = zapCount + 1
 
-            if ent.IsOrb then
-                local distance = ent:GetPos():Distance( here )
-                local chance = math_random( 0, distance / 5 )
-                if chance == 0 then
-                    self:Zap( ent )
-                end
-            else
-                ent.GotZapped = true
+            if self:ShouldZapNow( ent, here ) then
                 self:Zap( ent )
             end
         end

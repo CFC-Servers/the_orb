@@ -1,19 +1,25 @@
 local IsValid = IsValid
-local rawget = rawget
 
 util.AddNetworkString( "TheOrb_Zap" )
 resource.AddWorkshop( "3114953830" )
 
+for _, name in ipairs( file.Find( "the_orb/zap/*.lua", "LUA" ) ) do
+    AddCSLuaFile( "the_orb/zap/" .. name )
+end
+
 local minGazeDuration = 3
 local maxGazeDuration = 21.15
+local lockIntensity = 0.7
+local gazeResetDelay = 0.15
+local screamSound = "ambient/levels/citadel/citadel_ambient_scream_loop1.wav"
 
 local function setWeapon( ply, orb )
     if not IsValid( orb ) then return end
+
     local weapon = ply:GetActiveWeapon()
     if not IsValid( weapon ) then return end
+    if weapon:GetClass() == "none" then return end
 
-    local weaponClass = weapon:GetClass()
-    if weaponClass == "none" then return end
     ply:Give( "none" )
     ply:SelectWeapon( "none" )
 end
@@ -41,7 +47,7 @@ local function handlePlayerView( ply )
     local isTargetingOrb = IsValid( target ) and target.IsOrb
     local wasTargetingOrb = ply.TargetingOrb
 
-    if ( not wasTargetingOrb ) and ( not isTargetingOrb ) then return end
+    if not wasTargetingOrb and not isTargetingOrb then return end
 
     if wasTargetingOrb and isTargetingOrb then
         -- Still looking at an orb
@@ -67,10 +73,10 @@ local function handlePlayerView( ply )
                 setWeapon( ply, target )
             end
 
-            if intensity >= 0.7 and not ply.OrbLocked then
+            if intensity >= lockIntensity and not ply.OrbLocked then
                 -- Player becomes orb-locked
                 ply.OrbLocked = true
-                ply.ScreamLoop = ply:StartLoopingSound( "ambient/levels/citadel/citadel_ambient_scream_loop1.wav" )
+                ply.ScreamLoop = ply:StartLoopingSound( screamSound )
                 ply:Lock()
             end
 
@@ -88,7 +94,7 @@ local function handlePlayerView( ply )
                 ply:StopLoopingSound( ply.ScreamLoop )
                 ply.ScreamLoop = nil
 
-                timer.Simple( 0.15, function()
+                timer.Simple( gazeResetDelay, function()
                     if not IsValid( ply ) then return end
 
                     ply:SetNW2Bool( "TheOrb_IsGazing", false )
@@ -100,18 +106,10 @@ local function handlePlayerView( ply )
             return
         else
             -- Looking at a new orb
+            stopGazing( ply )
+
             ply.TargetingOrb = target
             ply.StartedGazing = CurTime()
-            ply.IsGazing = nil
-
-            if ply.OrbLocked then ply:UnLock() end
-            ply.OrbLocked = false
-
-            if ply.ScreamLoop then ply:StopLoopingSound( ply.ScreamLoop ) end
-            ply.ScreamLoop = nil
-
-            ply:SetNW2Bool( "TheOrb_IsGazing", false )
-            ply:SetNW2Float( "TheOrb_StartedGazing", 0 )
         end
 
         return
@@ -123,30 +121,25 @@ local function handlePlayerView( ply )
         return
     end
 
-    if ( not wasTargetingOrb ) and isTargetingOrb then
+    if not wasTargetingOrb and isTargetingOrb then
         -- Started looking at an orb
         ply.TargetingOrb = target
         ply.StartedGazing = CurTime()
-
     end
 end
 
-local function orbThink()
-    local plys = player.GetAll()
-    local plyCount = #plys
-
-    for i = 1, plyCount do
-        local ply = rawget( plys, i )
+local function trackGazes()
+    for _, ply in ipairs( player.GetAll() ) do
         handlePlayerView( ply )
     end
 end
 
-hook.Add( "TheOrb_OrbAdded", "TheOrb_OrbAdded", function()
-    hook.Add( "Think", "TheOrb_Think", orbThink )
+hook.Add( "TheOrb_OrbAdded", "TheOrb_StartGazeTracking", function()
+    hook.Add( "Think", "TheOrb_TrackGazes", trackGazes )
 end )
 
-hook.Add( "TheOrb_LastOrbRemoved", "TheOrb_LastOrbRemoved", function()
-    hook.Remove( "Think", "TheOrb_Think" )
+hook.Add( "TheOrb_LastOrbRemoved", "TheOrb_StopGazeTracking", function()
+    hook.Remove( "Think", "TheOrb_TrackGazes" )
 
     for _, ply in ipairs( player.GetAll() ) do
         stopGazing( ply )
@@ -155,18 +148,12 @@ end )
 
 hook.Add( "EntityTakeDamage", "TheOrb_Revenge", function( ent, dmg )
     if not ent.IsOrb then return end
+    ---@cast ent TheOrb
 
     local inflictor = dmg:GetInflictor()
     if IsValid( inflictor ) then
         ent:Zap( inflictor )
     end
-
-    -- timer.Simple( 0.15, function()
-    --     local attacker = dmg:GetAttacker()
-    --     if IsValid( attacker ) then
-    --         ent:Zap( attacker )
-    --     end
-    -- end )
 end )
 
 hook.Add( "PlayerSpawn", "TheOrb_PlayerReset", function( ply )

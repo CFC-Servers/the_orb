@@ -8,12 +8,29 @@ local sound_PlayFile = sound.PlayFile
 
 include( "shared.lua" )
 
-ENT.EmitOnZap = "ambient/machines/thumper_hit.wav"
-ENT.LightOffset = Vector( 0, 0, 45 )
+---@class TheOrb
+local ENT = ENT
+
 ENT.ChargeDuration = 0.2
+ENT.ChargeSound = "ambient/machines/thumper_hit.wav"
+ENT.ChargeSoundLevel = 75
+
+ENT.ThunderSoundCount = 3
+ENT.ThunderVolume = 3
+ENT.ThunderFullVolumeDistance = 600
+ENT.ThunderMaxDistance = 8500
+
+ENT.SparkSoundCount = 9
+ENT.SparkSoundLevel = 75
+
+ENT.LightOffset = Vector( 0, 0, 45 )
+ENT.LightBrightness = 4
+ENT.LightRadiusScale = 0.8
+ENT.LightDuration = 0.75
+ENT.LightDecay = 850
 
 function ENT:PlayThunderSound( pos )
-    local thunderIndex = math_random( 1, 3 )
+    local thunderIndex = math_random( 1, self.ThunderSoundCount )
     local thunderPath = "sound/the_orb/thunder-" .. thunderIndex .. ".mp3"
 
     sound_PlayFile( thunderPath, "3d", function( audio )
@@ -23,50 +40,53 @@ function ENT:PlayThunderSound( pos )
         -- an unreferenced sound is garbage collected before it finishes
         timer.Simple( audio:GetLength(), function() audio:Stop() end )
 
-        audio:Set3DFadeDistance( 600, 8500 )
-        audio:SetVolume( 3 )
-        audio:SetPos( pos, pos - self:GetPos() )
+        local awayFromOrb = pos - self:GetPos()
+
+        audio:Set3DFadeDistance( self.ThunderFullVolumeDistance, self.ThunderMaxDistance )
+        audio:SetVolume( self.ThunderVolume )
+        audio:SetPos( pos, awayFromOrb )
         audio:Play()
     end )
 end
 
 function ENT:PlaySparkSound( pos )
-    local sparkIndex = math_random( 1, 9 )
-    local zapPath = "ambient/energy/zap" .. sparkIndex .. ".wav"
-    sound_Play( zapPath, pos, 75, 100, 1 )
+    local sparkIndex = math_random( 1, self.SparkSoundCount )
+    local sparkPath = "ambient/energy/zap" .. sparkIndex .. ".wav"
+
+    sound_Play( sparkPath, pos, self.SparkSoundLevel )
 end
 
 function ENT:MakeFlash( pos )
     local light = DynamicLight( self:EntIndex() )
     if not light then return end
 
-    light.Pos = pos + self.LightOffset
+    local color = self:GetEnergyColor()
 
-    local col = self:GetEnergyColor()
-    light.r = col[1]
-    light.g = col[2]
-    light.b = col[3]
-    light.Brightness = 4
-    light.Size = self:GetRadius() * 0.8
-    light.DieTime = CurTime() + 0.75
-    light.Decay = 850
+    light.Pos = pos + self.LightOffset
+    light.r = color.x
+    light.g = color.y
+    light.b = color.z
+    light.Brightness = self.LightBrightness
+    light.Size = self:GetRadius() * self.LightRadiusScale
+    light.DieTime = CurTime() + self.LightDuration
+    light.Decay = self.LightDecay
 end
 
-function ENT:Zap( target )
-    if not IsValid( target ) then return end
-    if not IsValid( self ) then return end
-
+function ENT:PlayStrike( target )
     local targetPos = target:GetPos()
+
     self:PlayThunderSound( targetPos )
     self:PlaySparkSound( targetPos )
     self:MakeFlash( targetPos )
 end
 
 function ENT:StartZap( target )
-    self:EmitSound( self.EmitOnZap, 75, 100, 1, CHAN_WEAPON )
+    self:EmitSound( self.ChargeSound, self.ChargeSoundLevel, 100, 1, CHAN_WEAPON )
+
     timer.Simple( self.ChargeDuration, function()
         if not IsValid( target ) then return end
         if not IsValid( self ) then return end
-        self:Zap( target )
+
+        self:PlayStrike( target )
     end )
 end
