@@ -11,8 +11,11 @@ local mesh_Color = mesh.Color
 local mesh_Position = mesh.Position
 local mesh_AdvanceVertex = mesh.AdvanceVertex
 
+local wallGap = 12
+
 local white = Color( 255, 255, 255 )
 local vertexPos = Vector()
+local wallTrace = { mask = MASK_SOLID_BRUSHONLY }
 
 ---@param name string
 ---@return IMaterial material shows each vertex in its own color and alpha
@@ -100,4 +103,17 @@ end
 ---@return number flicker wavers between -1 and 1
 function orbDraw.flicker( now, fastRate, slowRate, phase )
     return math_sin( now * fastRate + phase ) * math_sin( now * slowRate + phase )
+end
+
+---@param pivot Vector the point the camera circles
+---@param angles Angle
+---@param distance number
+---@return Vector origin behind the pivot along the view direction, stopped short of the world
+function orbDraw.orbitOrigin( pivot, angles, distance )
+    wallTrace.start = pivot
+    wallTrace.endpos = pivot - angles:Forward() * distance
+
+    local blocked = util.TraceLine( wallTrace )
+
+    return blocked.HitPos + blocked.HitNormal * wallGap
 end

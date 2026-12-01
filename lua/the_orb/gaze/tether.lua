@@ -1,0 +1,397 @@
+---@class TheOrbGaze
+local gaze = TheOrbGaze
+
+gaze.tether = gaze.tether or {}
+
+local tether = gaze.tether
+local orbDraw = TheOrbDraw
+local paintVertex = orbDraw.paintVertex
+
+local Lerp = Lerp
+local EyePos = EyePos
+local CurTime = CurTime
+local EyeAngles = EyeAngles
+
+local math_min = math.min
+local math_max = math.max
+local math_abs = math.abs
+local math_sin = math.sin
+local math_cos = math.cos
+local math_ceil = math.ceil
+local math_Rand = math.Rand
+local math_Clamp = math.Clamp
+
+local mesh_Begin = mesh.Begin
+local mesh_End = mesh.End
+
+local cam_End3D = cam.End3D
+local cam_Start3D = cam.Start3D
+local cam_PopModelMatrix = cam.PopModelMatrix
+local cam_PushModelMatrix = cam.PushModelMatrix
+
+local render_SetBlend = render.SetBlend
+local render_SetMaterial = render.SetMaterial
+local render_MaterialOverride = render.MaterialOverride
+local render_ResetModelLighting = render.ResetModelLighting
+
+local tau = math.pi * 2
+local fullShade = 255
+local arrivalProgress = 0.04
+
+local headBone = "ValveBiped.Bip01_Head1"
+local eyeLift = 3
+
+local coneSides = 24
+local coneGrowthPower = 1.5
+local coneFaintest = 0.14
+local coneDarkest = 0.68
+local coneBreathRate = 0.2
+local coneBreathSize = 0.05
+local axisViewStart = 0.9
+local axisViewEnd = 0.995
+
+local edgeSegments = 18
+local edgeGapChance = 0.2
+local edgeFaintestHeat = 0.6
+local edgeFaintest = 0.4
+local edgeRestBrightness = 0.8
+local edgeFlickerSize = 0.2
+local edgeFlickerFastRate = 9
+local edgeFlickerSlowRate = 2.3
+local edgePhaseStep = 1.7
+
+local strandCount = 14
+local fewestStrands = 3
+local headScatter = 3
+local strandSpread = 0.8
+local strandFaintestHeat = 0.4
+local strandRestShade = 0.35
+local strandRestAlpha = 0.55
+local dashCount = 3
+local dashLength = 0.12
+local dashSlowestRate = 0.3
+local dashFastestRate = 0.5
+
+local victimMark = 1
+local victimDarkest = 0.88
+local victimDarkenPower = 0.8
+local faintestMark = 0.02
+local rimShift = 0.05
+local rimBrightness = 0.75
+local linesFaintest = 0.5
+local linesStartAboveHead = 10
+
+local flatMat = Material( "models/debug/debugwhite" )
+local linesMat = Material( "models/XQM/LightLinesRed_tool" )
+local shadowMat = orbDraw.createPaintMaterial( "TheOrb_TetherShadow" )
+local emberMat = orbDraw.createPaintMaterial( "TheOrb_TetherEmber" )
+
+local coneMesh = Mesh()
+local edgeHeats = {}
+local strands = {}
+
+local worldUp = Vector( 0, 0, 1 )
+local tint = Vector()
+local axis = Vector()
+local toMiddle = Vector()
+local matrixScale = Vector()
+local rimAngles = Angle()
+local coneMatrix = Matrix()
+
+local now = 0
+local arrival = 0
+local growth = 0
+local conversion = 0
+
+local lineStartX, lineStartY, lineStartZ = 0, 0, 0
+local lineEndX, lineEndY, lineEndZ = 0, 0, 0
+
+local function buildConeMesh()
+    local angleStep = tau / coneSides
+
+    mesh_Begin( coneMesh, MATERIAL_TRIANGLES, coneSides )
+
+    for side = 1, coneSides do
+        local fromAngle = ( side - 1 ) * angleStep
+        local toAngle = side * angleStep
+
+        paintVertex( 0, 0, 0, 0, fullShade )
+        paintVertex( 1, math_cos( fromAngle ), math_sin( fromAngle ), 0, fullShade )
+        paintVertex( 1, math_cos( toAngle ), math_sin( toAngle ), 0, fullShade )
+    end
+
+    mesh_End()
+end
+
+local function buildEdgeHeats()
+    for i = 1, edgeSegments * 2 do
+        local isGap = math_Rand( 0, 1 ) < edgeGapChance
+
+        edgeHeats[i] = isGap and 0 or math_Rand( edgeFaintestHeat, 1 )
+    end
+end
+
+local function buildStrands()
+    for i = 1, strandCount do
+        local endAngle = math_Rand( 0, tau )
+        local endReach = math_Rand( 0, 1 )
+
+        strands[i] = {
+            startX = math_Rand( -headScatter, headScatter ),
+            startY = math_Rand( -headScatter, headScatter ),
+            startZ = math_Rand( -headScatter, headScatter ),
+            endSide = math_cos( endAngle ) * endReach,
+            endRise = math_sin( endAngle ) * endReach,
+            heat = math_Rand( strandFaintestHeat, 1 ),
+            rate = math_Rand( dashSlowestRate, dashFastestRate ),
+            phase = math_Rand( 0, 1 ),
+        }
+    end
+end
+
+buildConeMesh()
+buildEdgeHeats()
+buildStrands()
+
+local function placeMatrix( matrix, pos, angle, length, radius )
+    matrixScale:SetUnpacked( length, radius, radius )
+
+    matrix:Identity()
+    matrix:Translate( pos )
+    matrix:Rotate( angle )
+    matrix:Scale( matrixScale )
+end
+
+local function startFrame( orb, progress )
+    now = CurTime()
+    arrival = math_min( progress / arrivalProgress, 1 )
+    growth = math_min( progress / gaze.intensifyProgress, 1 )
+    conversion = math_min( progress / gaze.lockProgress, 1 )
+
+    tint:Set( orb:GetEnergyColor() )
+    tint:Div( fullShade )
+
+    emberMat:SetVector( "$color", tint )
+end
+
+local function headPosition( ply )
+    local bone = ply:LookupBone( headBone )
+    if not bone then return ply:EyePos() end
+
+    local pos = ply:GetBonePosition( bone )
+    pos.z = pos.z + eyeLift
+
+    return pos
+end
+
+local function drawSilhouette( ply )
+    local darkness = victimDarkest * conversion ^ victimDarkenPower * arrival
+
+    render.SetStencilReferenceValue( victimMark )
+    render.SetStencilCompareFunction( STENCIL_ALWAYS )
+    render.SetStencilPassOperation( STENCIL_REPLACE )
+
+    render_ResetModelLighting( 0, 0, 0 )
+    render_SetBlend( math_max( darkness, faintestMark ) )
+    ply:DrawModel()
+
+    render.SetStencilPassOperation( STENCIL_KEEP )
+end
+
+local function drawShiftedModel( ply, shift )
+    rimAngles:Set( EyeAngles() )
+    rimAngles.p = rimAngles.p + shift
+    rimAngles.y = rimAngles.y + shift
+
+    cam_Start3D( EyePos(), rimAngles )
+    ply:DrawModel()
+    cam_End3D()
+end
+
+local function drawRim( ply )
+    render.SetStencilCompareFunction( STENCIL_NOTEQUAL )
+
+    render_ResetModelLighting( tint.x * rimBrightness, tint.y * rimBrightness, tint.z * rimBrightness )
+    render_SetBlend( conversion * arrival )
+
+    drawShiftedModel( ply, rimShift )
+    drawShiftedModel( ply, -rimShift )
+end
+
+local function drawClimbingLines( ply, headZ, feetZ )
+    local clipHeight = Lerp( conversion, headZ + linesStartAboveHead, feetZ )
+    local wasClipping = render.EnableClipping( true )
+
+    render.PushCustomClipPlane( worldUp, clipHeight )
+    render_MaterialOverride( linesMat )
+    render_SetBlend( Lerp( conversion, linesFaintest, 1 ) * arrival )
+    ply:DrawModel()
+
+    render.PopCustomClipPlane()
+    render.EnableClipping( wasClipping )
+end
+
+local function drawVictim( ply, headZ, feetZ )
+    local blend = render.GetBlend()
+
+    orbDraw.startStencil()
+    render.SuppressEngineLighting( true )
+    render_MaterialOverride( flatMat )
+
+    drawSilhouette( ply )
+    drawRim( ply )
+
+    render.SuppressEngineLighting( false )
+    render.SetStencilEnable( false )
+
+    drawClimbingLines( ply, headZ, feetZ )
+
+    render_MaterialOverride()
+    render_SetBlend( blend )
+end
+
+local function setLine( startX, startY, startZ, endX, endY, endZ )
+    lineStartX, lineStartY, lineStartZ = startX, startY, startZ
+    lineEndX, lineEndY, lineEndZ = endX, endY, endZ
+end
+
+local function lineVertex( along, shade, alpha )
+    local x = lineStartX + ( lineEndX - lineStartX ) * along
+    local y = lineStartY + ( lineEndY - lineStartY ) * along
+    local z = lineStartZ + ( lineEndZ - lineStartZ ) * along
+
+    paintVertex( x, y, z, shade, alpha )
+end
+
+local function drawEdge( firstHeat, strength )
+    for segment = 1, edgeSegments do
+        local heat = edgeHeats[firstHeat + segment]
+        local phase = segment * edgePhaseStep
+        local flicker = orbDraw.flicker( now, edgeFlickerFastRate, edgeFlickerSlowRate, phase )
+        local glow = fullShade * heat * ( edgeRestBrightness + edgeFlickerSize * flicker )
+        local alpha = heat > 0 and fullShade * strength or 0
+
+        lineVertex( ( segment - 1 ) / edgeSegments, glow, alpha )
+        lineVertex( segment / edgeSegments, glow, alpha )
+    end
+end
+
+local function drawStrand( strand, fade )
+    local slide = ( now * strand.rate + strand.phase ) % 1
+    local glow = fullShade * strand.heat
+    local alpha = fullShade * fade
+
+    lineVertex( 0, glow * strandRestShade, alpha * strandRestAlpha )
+    lineVertex( 1, glow * strandRestShade, alpha * strandRestAlpha )
+
+    for dash = 0, dashCount do
+        local front = ( dash + slide ) / dashCount
+        local tail = front - dashLength
+
+        lineVertex( math_Clamp( tail, 0, 1 ), glow * strandRestShade, 0 )
+        lineVertex( math_min( front, 1 ), glow, alpha )
+    end
+end
+
+local function drawStrands( head, orbPos, spread, shown )
+    local headX, headY, headZ = head:Unpack()
+    local orbX, orbY, orbZ = orbPos:Unpack()
+    local side = axis:Cross( worldUp )
+    side:Normalize()
+
+    local rise = axis:Cross( side )
+    local sideX, sideY, sideZ = side:Unpack()
+    local riseX, riseY, riseZ = rise:Unpack()
+
+    for i = 1, math_ceil( shown ) do
+        local strand = strands[i]
+        local endSide = strand.endSide * spread
+        local endRise = strand.endRise * spread
+
+        setLine(
+            headX + strand.startX, headY + strand.startY, headZ + strand.startZ,
+            orbX + sideX * endSide + riseX * endRise,
+            orbY + sideY * endSide + riseY * endRise,
+            orbZ + sideZ * endSide + riseZ * endRise
+        )
+
+        drawStrand( strand, math_min( shown - i + 1, 1 ) )
+    end
+end
+
+local function drawEdges( head, orbPos, radius, strength )
+    local headX, headY, headZ = head:Unpack()
+    local orbX, orbY, orbZ = orbPos:Unpack()
+    local outward = axis:Cross( toMiddle )
+    outward:Normalize()
+
+    local outX, outY, outZ = outward:Unpack()
+
+    setLine( headX, headY, headZ, orbX + outX * radius, orbY + outY * radius, orbZ + outZ * radius )
+    drawEdge( 0, strength )
+
+    setLine( headX, headY, headZ, orbX - outX * radius, orbY - outY * radius, orbZ - outZ * radius )
+    drawEdge( edgeSegments, strength )
+end
+
+local function sideViewVisibility( head, orbPos )
+    toMiddle:Set( head )
+    toMiddle:Add( orbPos )
+    toMiddle:Mul( 0.5 )
+    toMiddle:Sub( EyePos() )
+    toMiddle:Normalize()
+
+    local alignment = math_abs( axis:Dot( toMiddle ) )
+    local alongAxis = ( alignment - axisViewStart ) / ( axisViewEnd - axisViewStart )
+
+    return 1 - math_Clamp( alongAxis, 0, 1 )
+end
+
+local function drawLink( orb, head )
+    local orbPos = orb:GetPos()
+
+    axis:Set( orbPos )
+    axis:Sub( head )
+
+    local length = axis:Length()
+    axis:Normalize()
+
+    local breath = 1 + coneBreathSize * math_sin( now * coneBreathRate * tau )
+    local radius = orb:GetBallRadius() * growth ^ coneGrowthPower * breath
+    local visibility = sideViewVisibility( head, orbPos ) * arrival
+    local shownStrands = Lerp( growth, fewestStrands, strandCount ) * arrival
+    local lineCount = edgeSegments * 2 + math_ceil( shownStrands ) * ( dashCount + 2 )
+
+    placeMatrix( coneMatrix, head, axis:Angle(), length, radius )
+
+    shadowMat:SetFloat( "$alpha", Lerp( growth, coneFaintest, coneDarkest ) * visibility )
+    render_SetMaterial( shadowMat )
+
+    cam_PushModelMatrix( coneMatrix )
+    coneMesh:Draw()
+    cam_PopModelMatrix()
+
+    emberMat:SetFloat( "$alpha", 1 )
+    render_SetMaterial( emberMat )
+    mesh_Begin( MATERIAL_LINES, lineCount )
+
+    drawEdges( head, orbPos, radius, Lerp( growth, edgeFaintest, 1 ) * visibility )
+    drawStrands( head, orbPos, radius * strandSpread, shownStrands )
+
+    mesh_End()
+end
+
+---@param orb TheOrb
+---@param ply Player the gazing player, as seen by someone else
+---@param progress number
+function tether.draw( orb, ply, progress )
+    if ply:IsDormant() then return end
+
+    local feet = ply:GetPos()
+    local head = headPosition( ply )
+
+    startFrame( orb, progress )
+
+    drawVictim( ply, head.z, feet.z )
+    drawLink( orb, head )
+end

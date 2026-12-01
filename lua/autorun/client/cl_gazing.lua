@@ -5,9 +5,11 @@ include( "the_orb/gaze/lineworld.lua" )
 include( "the_orb/gaze/camera.lua" )
 include( "the_orb/gaze/rift.lua" )
 include( "the_orb/gaze/presence.lua" )
+include( "the_orb/gaze/tether.lua" )
 
 local gaze = TheOrbGaze
 local rift = gaze.rift
+local tether = gaze.tether
 local camera = gaze.camera
 local presence = gaze.presence
 local lineWorld = gaze.lineWorld
@@ -15,21 +17,6 @@ local lineWorld = gaze.lineWorld
 local IsValid = IsValid
 local LocalPlayer = LocalPlayer
 local util_ScreenShake = util.ScreenShake
-
-local table_insert = table.insert
-
-local math_max = math.max
-local math_abs = math.abs
-local math_ceil = math.ceil
-local math_Rand = math.Rand
-
-local render_AddBeam = render.AddBeam
-local render_EndBeam = render.EndBeam
-local render_GetBlend = render.GetBlend
-local render_SetBlend = render.SetBlend
-local render_StartBeam = render.StartBeam
-local render_SetMaterial = render.SetMaterial
-local render_MaterialOverride = render.MaterialOverride
 
 local peakVolume = 8
 local peakNoiseVolume = peakVolume / 4
@@ -64,14 +51,6 @@ local lockedSharpenContrast = 3
 local lockedSharpenDistance = 2
 
 local tranceAnimationStart = 0.1
-local tranceMat = Material( "models/XQM/LightLinesRed_tool" )
-
-local beamMat = Material( "effects/tp_eyefx/tpeye" )
-local beamPointSpacing = 80
-local beamCenterWidth = 32
-local beamMinJitter = 2.45
-local beamMaxJitter = 7.7
-local playerEyeDrop = Vector( 0, 0, 10 )
 
 local chantSound
 local fadingChant
@@ -79,26 +58,6 @@ local screamSound
 local passiveNoise
 
 local isGazing = false
-
-local function gazeBeamPoints( orb, ply )
-    local startPos = orb:GetPos()
-    local endPos = ply:EyePos() - playerEyeDrop
-
-    local distance = startPos:Distance( endPos )
-    local gapCount = math_max( 1, math_ceil( distance / beamPointSpacing ) )
-    local points = { startPos }
-
-    for i = 1, gapCount - 1 do
-        local onLine = LerpVector( i / gapCount, startPos, endPos )
-        local jitter = VectorRand() * math_Rand( beamMinJitter, beamMaxJitter )
-
-        table_insert( points, onLine + jitter )
-    end
-
-    table_insert( points, endPos )
-
-    return points
-end
 
 local function updateGazeSounds( intensity )
     if chantSound then
@@ -186,39 +145,11 @@ end
 local function screenEffects()
     local progress = gaze.progress( LocalPlayer() )
 
-    if progress >= gaze.lockProgress then
+    if progress >= gaze.intensifyProgress then
         DrawSharpen( lockedSharpenContrast, lockedSharpenDistance )
     else
         drawGazeBloom( progress )
     end
-end
-
-local function drawTrancedPlayer( ply, intensity )
-    local blend = render_GetBlend()
-
-    render_SetBlend( intensity )
-    render_MaterialOverride( tranceMat )
-    ply:DrawModel()
-    render_MaterialOverride()
-    render_SetBlend( blend )
-end
-
-local function drawGazeBeam( orb, ply )
-    local points = gazeBeamPoints( orb, ply )
-    local pointCount = #points
-    local middle = pointCount / 2
-
-    render_StartBeam( pointCount )
-    render_SetMaterial( beamMat )
-
-    for i = 1, pointCount do
-        local offsetFromMiddle = i - middle
-        local beamWidth = beamCenterWidth - math_abs( offsetFromMiddle )
-
-        render_AddBeam( points[i], beamWidth, i / pointCount, color_white )
-    end
-
-    render_EndBeam()
 end
 
 local function drawOwnGaze( orb, progress )
@@ -232,17 +163,15 @@ local function drawOwnGaze( orb, progress )
 end
 
 local function drawGazingPlayer( ply )
-    local intensity = gaze.progress( ply )
     local orb = ply:GetNW2Entity( "TheOrb_GazingAt" )
-    local isOtherPlayer = ply ~= LocalPlayer()
-
-    if isOtherPlayer then drawTrancedPlayer( ply, intensity ) end
     if not IsValid( orb ) then return end
 
-    if isOtherPlayer then
-        drawGazeBeam( orb, ply )
+    local progress = gaze.progress( ply )
+
+    if ply == LocalPlayer() then
+        drawOwnGaze( orb, progress )
     else
-        drawOwnGaze( orb, intensity )
+        tether.draw( orb, ply, progress )
     end
 end
 

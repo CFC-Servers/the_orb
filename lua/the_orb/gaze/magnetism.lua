@@ -45,6 +45,7 @@ local warpRadii = 5
 local warpMat = TheOrbDraw.createWarpMaterial( "TheOrb_MagnetismDistortion", "particle/warp1" )
 
 local pullingOrb
+local isDrawingWarpedOrb = false
 
 local pullColorModify = {
     ["$pp_colour_addr"] = 0,
@@ -253,6 +254,7 @@ end
 ---@param orb Entity
 ---@return boolean isWarping the warp draws this orb itself, after distorting what is behind it
 function magnetism.isWarping( orb )
+    if isDrawingWarpedOrb then return false end
     if orb ~= pullingOrb or effectStrength <= 0 then return false end
 
     return gaze.progress( LocalPlayer() ) == 0
@@ -267,7 +269,9 @@ local function drawPullWarp( _, isDrawingSkybox, isDrawing3DSkybox )
     render.UpdateRefractTexture()
     TheOrbDraw.drawWarp( warpMat, pullingOrb:GetPos(), warpSize, maxWarpAmount * effectStrength )
 
+    isDrawingWarpedOrb = true
     pullingOrb:DrawModel()
+    isDrawingWarpedOrb = false
 end
 
 hook.Add( "TheOrb_OrbAdded", "TheOrb_StartMagnetism", function()

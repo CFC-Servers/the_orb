@@ -72,7 +72,7 @@ local function mergedView( ply, angles, fov )
         end
 
         return {
-            origin = orbPos - angles:Forward() * mergeOrbitDistance,
+            origin = TheOrbDraw.orbitOrigin( orbPos, angles, mergeOrbitDistance ),
             angles = angles,
             fov = mergedFov,
             drawviewer = false

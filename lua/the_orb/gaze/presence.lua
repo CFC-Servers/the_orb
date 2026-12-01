@@ -75,7 +75,6 @@ local spikes = {
     { angle = 168, lean = 3, length = 0.28, width = 0.026 },
 }
 
-local crackOpensAtProgress = 0.88
 local crackOpeningDuration = 1
 local crackEasePower = 2
 
@@ -163,7 +162,9 @@ local function startFrame( orb, progress )
 end
 
 local function updateCrack( progress )
-    if progress <= crackOpensAtProgress then
+    local opensAt = gaze.intensifyProgress
+
+    if progress <= opensAt then
         frame.crackOpenness = nil
         anchorAngle = nil
 
@@ -171,7 +172,7 @@ local function updateCrack( progress )
     end
 
     local openingSpan = crackOpeningDuration / gaze.riseDuration
-    local opened = math_min( ( progress - crackOpensAtProgress ) / openingSpan, 1 )
+    local opened = math_min( ( progress - opensAt ) / openingSpan, 1 )
 
     anchorAngle = anchorAngle or toEye:Angle()
     frame.crackOpenness = opened ^ crackEasePower
