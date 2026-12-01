@@ -20,7 +20,7 @@ local math_asin = math.asin
 local math_Clamp = math.Clamp
 local math_AngleDifference = math.AngleDifference
 
-local stillnessDelay = 0.6
+local stillnessDelay = 3
 local maxPullAngle = 70
 local restAngle = 0.05
 local closeStartTimeScale = 1.5
@@ -93,11 +93,19 @@ local function hasLineOfSight( ply, eyePos, orb )
     return sightTraceResult.Entity == orb
 end
 
+local function isOnScreen( orb )
+    local screenPos = orb:GetPos():ToScreen()
+    local isInWidth = screenPos.x >= 0 and screenPos.x <= ScrW()
+    local isInHeight = screenPos.y >= 0 and screenPos.y <= ScrH()
+
+    return screenPos.visible and isInWidth and isInHeight
+end
+
 local function canPullFrom( ply, eyePos, orb )
     local reach = gaze.magnetismDistance:GetFloat()
     local isInReach = eyePos:DistToSqr( orb:GetPos() ) <= reach * reach
 
-    return isInReach and hasLineOfSight( ply, eyePos, orb )
+    return isInReach and isOnScreen( orb ) and hasLineOfSight( ply, eyePos, orb )
 end
 
 local function nearestVisibleOrb( ply, eyePos, viewForward )

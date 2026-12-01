@@ -29,11 +29,15 @@ local function applyPose( ghost, boneCount )
     local transform = ghost.boneTransform
     if not pose or not transform then return end
 
+    local model = ghost.model
+
     for bone = 0, boneCount - 1 do
         local matrix = pose[bone]
 
-        if matrix then
-            ghost.model:SetBoneMatrix( bone, transform * matrix )
+        local isWritable = model:GetBoneMatrix( bone ) ~= nil
+
+        if matrix and isWritable then
+            model:SetBoneMatrix( bone, transform * matrix )
         end
     end
 end
