@@ -1,7 +1,18 @@
-local rawget = rawget
-local rawset = rawset
+include( "the_orb/gaze.lua" )
+include( "the_orb/draw.lua" )
+include( "the_orb/gaze/magnetism.lua" )
+include( "the_orb/gaze/lineworld.lua" )
+include( "the_orb/gaze/camera.lua" )
+include( "the_orb/gaze/rift.lua" )
+include( "the_orb/gaze/presence.lua" )
+
+local gaze = TheOrbGaze
+local rift = gaze.rift
+local camera = gaze.camera
+local presence = gaze.presence
+local lineWorld = gaze.lineWorld
+
 local IsValid = IsValid
-local EyeAngles = EyeAngles
 local LocalPlayer = LocalPlayer
 local util_ScreenShake = util.ScreenShake
 
@@ -11,75 +22,51 @@ local math_max = math.max
 local math_abs = math.abs
 local math_ceil = math.ceil
 local math_Rand = math.Rand
-local math_rad = math.rad
-local math_sin = math.sin
-local math_cos = math.cos
-local math_random = math.random
-local math_randomseed = math.randomseed
 
-local render_Clear = render.Clear
 local render_AddBeam = render.AddBeam
 local render_EndBeam = render.EndBeam
 local render_GetBlend = render.GetBlend
 local render_SetBlend = render.SetBlend
 local render_StartBeam = render.StartBeam
-local render_RenderView = render.RenderView
 local render_SetMaterial = render.SetMaterial
-local render_ClearStencil = render.ClearStencil
-local render_PopRenderTarget = render.PopRenderTarget
-local render_SetLightingMode = render.SetLightingMode
-local render_PushRenderTarget = render.PushRenderTarget
 local render_MaterialOverride = render.MaterialOverride
-local render_SetStencilEnable = render.SetStencilEnable
-local render_SetStencilTestMask = render.SetStencilTestMask
-local render_OverrideDepthEnable = render.OverrideDepthEnable
-local render_SetStencilWriteMask = render.SetStencilWriteMask
-local render_DrawTextureToScreen = render.DrawTextureToScreen
-local render_WorldMaterialOverride = render.WorldMaterialOverride
-local render_BrushMaterialOverride = render.BrushMaterialOverride
-local render_ModelMaterialOverride = render.ModelMaterialOverride
-local render_SetStencilFailOperation = render.SetStencilFailOperation
-local render_SetStencilPassOperation = render.SetStencilPassOperation
-local render_SetStencilReferenceValue = render.SetStencilReferenceValue
-local render_SetStencilZFailOperation = render.SetStencilZFailOperation
-local render_SetStencilCompareFunction = render.SetStencilCompareFunction
-
-local STENCIL_KEEP = STENCIL_KEEP
-local STENCIL_NEVER = STENCIL_NEVER
-local STENCIL_REPLACE = STENCIL_REPLACE
-local IMAGE_FORMAT_RGBA8888 = IMAGE_FORMAT_RGBA8888
-local MATERIAL_RT_DEPTH_SHARED = MATERIAL_RT_DEPTH_SHARED
-
-local surface_SetDrawColor = surface.SetDrawColor
-local surface_DrawPoly = surface.DrawPoly
-
-local cam_End3D2D = cam.End3D2D
-local cam_Start3D2D = cam.Start3D2D
-
-local colorBlack = Color( 0, 0, 0 )
-local vecZero = Vector( 0, 0, 0 )
 
 local peakVolume = 8
-local screamSoundPath = "ambient/levels/citadel/citadel_ambient_scream_loop1.wav"
+local peakNoiseVolume = peakVolume / 4
+local loopStartVolume = 0.1
+local loopPitch = 100
+local screamSoundLevel = 140
+local noiseSoundLevel = 120
+local screamDelay = 8
+local gazeDsp = 16
+local noDsp = 0
 local chantStartVolume = 0.1
 local chantFadeDuration = 0.5
 local chantFullVolumeDistance = 3000
-local peakLightShake = 4.5
-local peakHeavyShake = 4
 
-local bloomDarken = 0.6
-local bloomMultiply = 0
-local bloomColorMultiply = 1
-local bloomPasses = 1
-local bloomR = 0.25
+local lightShakeStart = 0.3
+local peakLightShake = 3
+local lightShakeDuration = 0.05
+local peakHeavyShake = 2.8
+local heavyShakeDuration = 0.1
+local shakeFrequencyPerAmplitude = 0.5
+local shakeRadius = 0
+
+local bloomPeakDarkening = 0.85
+local bloomPeakMultiply = 2
+local bloomPeakColorMultiply = 1.75
+local bloomPeakPasses = 2
+local bloomBlurWidth = 12
+local bloomBlurHeight = 9
+local bloomGreen = 0.25
+local bloomBlue = 0.25
+local lockedSharpenContrast = 3
+local lockedSharpenDistance = 2
+
+local tranceAnimationStart = 0.1
+local tranceMat = Material( "models/XQM/LightLinesRed_tool" )
 
 local beamMat = Material( "effects/tp_eyefx/tpeye" )
-local linesMat = Material( "models/XQM/LightLinesRed_tool" )
-local lineworldModelMat = Material( "models/shadertest/shader4" )
-
--- TODO: Make this var shared somehow
-local maxGazeDuration = 21.15
-
 local beamPointSpacing = 80
 local beamCenterWidth = 32
 local beamMinJitter = 2.45
@@ -87,8 +74,11 @@ local beamMaxJitter = 7.7
 local playerEyeDrop = Vector( 0, 0, 10 )
 
 local chantSound
+local fadingChant
 local screamSound
 local passiveNoise
+
+local isGazing = false
 
 local function gazeBeamPoints( orb, ply )
     local startPos = orb:GetPos()
@@ -110,249 +100,7 @@ local function gazeBeamPoints( orb, ply )
     return points
 end
 
-local function resetStencils()
-    render_SetStencilWriteMask( 0xFF )
-    render_SetStencilTestMask( 0xFF )
-    render_SetStencilReferenceValue( 0 )
-    render_SetStencilCompareFunction( STENCIL_ALWAYS )
-    render_SetStencilPassOperation( STENCIL_KEEP )
-    render_SetStencilFailOperation( STENCIL_KEEP )
-    render_SetStencilZFailOperation( STENCIL_KEEP )
-    render_ClearStencil()
-end
-
-local function makeRift( radius, seg, existingPoly, shapeSeed, timeFactor )
-    local cir = existingPoly or {}
-    local minRadMod = 0.8
-    local maxRadMod = 1.2
-    local radModifiers = {}
-
-    shapeSeed = shapeSeed or math_random( 1, 10000 )
-
-    if not existingPoly then
-        table_insert( cir, { x = 0, y = 0, u = 0.5, v = 0.5 } )
-    end
-
-    -- Generate random radius modifiers for each segment
-    for i = 0, seg do
-        math_randomseed( shapeSeed + i )
-        radModifiers[i] = minRadMod + math_random() * ( maxRadMod - minRadMod )
-    end
-
-    local a, sin_a, cos_a, segRadius
-    for i = 0, seg do
-        a = math_rad( ( i / seg ) * -360 )
-        sin_a = math_sin( a )
-        cos_a = math_cos( a )
-
-        -- Smooth the radius by averaging with neighboring segments
-        local averageRadius = radModifiers[i]
-        local neighborCount = 1
-
-        local prevIndex, nextIndex
-        for n = 1, 2 do
-            prevIndex = ( i - n ) % ( seg + 1 )
-            nextIndex = ( i + n ) % ( seg + 1 )
-
-            averageRadius = averageRadius + radModifiers[prevIndex] + radModifiers[nextIndex]
-            neighborCount = neighborCount + 2
-        end
-
-        averageRadius = averageRadius / neighborCount
-        segRadius = radius * Lerp( 0.6, radModifiers[i], averageRadius )
-
-        -- Apply sine and cosine waves to create a random rift-like shape
-        math_randomseed( shapeSeed )
-        local frequency1 = math_random( 6, 8 )
-        local frequency2 = math_random( 6, 8 )
-        local amplitude1 = 0.1 + 0.2 * math_random()
-        local amplitude2 = 0.1 + 0.2 * math_random()
-
-        local wave1 = 1 + amplitude1 * math_sin( frequency1 * a + timeFactor )
-        local wave2 = 1 + amplitude2 * math_cos( frequency2 * a + timeFactor )
-
-        segRadius = segRadius * wave1 * wave2
-
-        if existingPoly then
-            cir[i + 2] = {
-                x = sin_a * segRadius,
-                y = cos_a * segRadius,
-                u = sin_a / 2 + 0.5,
-                v = cos_a / 2 + 0.5
-            }
-        else
-            table_insert( cir, {
-                x = sin_a * segRadius,
-                y = cos_a * segRadius,
-                u = sin_a / 2 + 0.5,
-                v = cos_a / 2 + 0.5
-            } )
-        end
-    end
-
-    if not existingPoly then
-        a = math_rad( 0 )
-        table_insert( cir, {
-            x = math_sin( a ) * radius,
-            y = math_cos( a ) * radius,
-            u = math_sin( a ) / 2 + 0.5,
-            v = math_cos( a ) / 2 + 0.5
-        } )
-    end
-
-    return cir, shapeSeed
-end
-
-local function scaleRift( existingRift, scaleFactor )
-    local scaledRiftPoly = {}
-
-    for i, vertex in ipairs( existingRift ) do
-        rawset( scaledRiftPoly, i, {
-            x = vertex.x * scaleFactor,
-            y = vertex.y * scaleFactor,
-            u = vertex.u,
-            v = vertex.v
-        } )
-    end
-
-    return scaledRiftPoly
-end
-
-local baseRift
-local riftSeed
-local lastRiftUpdate = 0
-local function getRift( intensity )
-  if not baseRift or CurTime() > lastRiftUpdate + engine.TickInterval() then
-      baseRift, riftSeed = makeRift( 1500, 200, baseRift, riftSeed, CurTime() / 2.5 )
-      lastRiftUpdate = CurTime()
-  end
-
-  return scaleRift( baseRift, intensity )
-end
-
-
-local isDrawingLineWorld = false
-local renderViewParams = { drawviewmodel = false, drawhud = false, }
-
-local function createLineWorldRT()
-    local width = ScrW()
-    local height = ScrH()
-
-    return GetRenderTargetEx(
-        "the_orb_lineworld_" .. width .. "x" .. height, width, height,
-        RT_SIZE_OFFSCREEN,
-        MATERIAL_RT_DEPTH_SHARED,
-        0,
-        0,
-        IMAGE_FORMAT_RGBA8888
-    )
-end
-
-local lineWorldRT = createLineWorldRT()
-
-hook.Add( "OnScreenSizeChanged", "TheOrb_ResizeLineWorld", function()
-    lineWorldRT = createLineWorldRT()
-end )
-
-local function drawOrbOverlay( orb, intensity )
-    if isDrawingLineWorld then return end
-
-    local trace = LocalPlayer():GetEyeTrace()
-    local orbPos = orb:GetPos()
-    local camAngle = EyeAngles()
-    camAngle.roll = 0
-    camAngle:RotateAroundAxis( camAngle:Up(), -90 )
-    camAngle:RotateAroundAxis( camAngle:Forward(), 90 )
-
-    local camPos = orbPos + ( trace.Normal * ( orb:BoundingRadius() - 3 ) )
-
-    -- Create the line world
-    render_PushRenderTarget( lineWorldRT )
-        render_Clear( 0, 0, 0, 255, true, true )
-
-        -- Setup material overrides
-        render.SetShadowsDisabled( true )
-        render.SuppressEngineLighting( true )
-        render_WorldMaterialOverride( linesMat )
-        render_BrushMaterialOverride( linesMat )
-        render_MaterialOverride( lineworldModelMat )
-        render_ModelMaterialOverride( lineworldModelMat )
-
-        -- Draw the line world
-        isDrawingLineWorld = true
-        render_RenderView( renderViewParams )
-        isDrawingLineWorld = false
-
-        -- Reset overrides
-        render.SetShadowsDisabled( false )
-        render.SuppressEngineLighting( false )
-        render_MaterialOverride( nil )
-        render_WorldMaterialOverride( nil )
-        render_BrushMaterialOverride( nil )
-        render_ModelMaterialOverride( nil )
-    render_PopRenderTarget()
-
-    resetStencils()
-
-    -- Prepare outer container poly
-    local riftPoly = getRift( intensity )
-
-    cam_Start3D2D( camPos, camAngle, 1 )
-        surface_SetDrawColor( 255, 255, 255, 255 )
-        render.SetColorMaterialIgnoreZ()
-        surface_DrawPoly( scaleRift( riftPoly, 1.0075 ) )
-    cam_End3D2D()
-
-    -- Enable stencil
-    render_SetStencilEnable( true )
-    render_SetStencilWriteMask( 0xFF )
-    render_SetStencilTestMask( 0xFF )
-    render_SetStencilReferenceValue( 1 )
-    render_SetStencilCompareFunction( STENCIL_NEVER )
-    render_SetStencilFailOperation( STENCIL_REPLACE )
-    render_SetStencilZFailOperation( STENCIL_KEEP )
-    render_SetStencilPassOperation( STENCIL_KEEP )
-
-    -- Draw the growing circle
-    cam_Start3D2D( camPos, camAngle, 1 )
-        surface_SetDrawColor( 255, 255, 255, 255 )
-        draw.NoTexture()
-        surface_DrawPoly( riftPoly )
-    cam_End3D2D()
-
-    -- Set up stencil to punch through real world
-    render_SetStencilCompareFunction( STENCIL_EQUAL )
-    render_SetStencilFailOperation( STENCIL_KEEP )
-
-    -- Draw the Lines world
-    render_DrawTextureToScreen( lineWorldRT )
-
-    -- Let everything render normally again
-    render_SetStencilEnable( false )
-
-    -- Draw Center color shape
-    cam_Start3D2D( camPos, camAngle, 1 )
-        surface_SetDrawColor( 0, 0, 0, 255 )
-        render.SetColorMaterialIgnoreZ()
-        surface_DrawPoly( scaleRift( riftPoly, 0.1 ) )
-
-        surface_SetDrawColor( 255, 255, 255, 255 )
-        render.SetColorMaterialIgnoreZ()
-        surface_DrawPoly( scaleRift( riftPoly, 0.09 ) )
-    cam_End3D2D()
-end
-
-local function updateBloom( intensity )
-    local isLocked = intensity > 0.88
-
-    bloomDarken = isLocked and 0.4 or 1 - ( 0.85 * intensity )
-    bloomMultiply = isLocked and 2.75 or 2 * intensity
-    bloomColorMultiply = 1.75 * intensity
-    bloomPasses = isLocked and 3 or 2 * intensity
-    bloomR = isLocked and 0.5 or intensity
-end
-
-local function adjustForGaze( intensity )
+local function updateGazeSounds( intensity )
     if chantSound then
         local orb = LocalPlayer():GetNW2Entity( "TheOrb_GazingAt" )
         if IsValid( orb ) then chantSound:SetPos( orb:GetPos() ) end
@@ -365,24 +113,24 @@ local function adjustForGaze( intensity )
     end
 
     if passiveNoise:IsPlaying() then
-        passiveNoise:ChangeVolume( intensity * ( peakVolume / 4 ), 0 )
-    end
-
-    local myPos = LocalPlayer():GetPos()
-
-    if intensity >= 0.3 then
-        local shakeStrength = intensity * peakLightShake
-        util_ScreenShake( myPos, shakeStrength, shakeStrength / 2, 0.05, 0 )
-    end
-
-    if intensity >= 0.89 then
-        local shakeStrength = intensity * peakHeavyShake
-        util_ScreenShake( myPos, shakeStrength, shakeStrength / 2, 0.1, 0 )
+        passiveNoise:ChangeVolume( intensity * peakNoiseVolume, 0 )
     end
 end
 
-local isGazing = false
-local fadingChant
+local function shakeView( amplitude, duration )
+    local frequency = amplitude * shakeFrequencyPerAmplitude
+    util_ScreenShake( LocalPlayer():GetPos(), amplitude, frequency, duration, shakeRadius )
+end
+
+local function shakeForGaze( intensity )
+    if intensity >= lightShakeStart then
+        shakeView( intensity * peakLightShake, lightShakeDuration )
+    end
+
+    if intensity >= gaze.lockProgress then
+        shakeView( intensity * peakHeavyShake, heavyShakeDuration )
+    end
+end
 
 local function fadeOutChant( audio )
     if IsValid( fadingChant ) then fadingChant:Stop() end
@@ -423,219 +171,199 @@ local function playChant( audio )
     audio:Play()
 end
 
-local function checkIsGazing()
-    if not IsValid( LocalPlayer() ) then return end
-    local hasFlag = LocalPlayer():GetNW2Bool( "TheOrb_IsGazing" )
-    local target = LocalPlayer():GetEyeTrace().Entity
-    local isLooking = target and target.IsOrb
+local function drawGazeBloom( progress )
+    local darken = 1 - bloomPeakDarkening * progress
+    local multiply = bloomPeakMultiply * progress
+    local passes = bloomPeakPasses * progress
+    local colorMultiply = bloomPeakColorMultiply * progress
 
-    return hasFlag and isLooking
-end
-
-local function gazeIntensity( ply )
-    ply = ply or LocalPlayer()
-    local started = ply:GetNW2Float( "TheOrb_StartedGazing", CurTime() )
-    if started == 0 then return 0 end
-
-    local diff = CurTime() - started
-    local intensity = diff / maxGazeDuration
-
-    return intensity
-end
-
-local function calcView( _, pos, angles, fov )
-    if not isGazing then
-        hook.Remove( "CalcView", "TheOrb_Gazing" )
-        return
-    end
-
-    local intensity = gazeIntensity()
-
-    local newFov = fov * ( 1 - intensity )
-    newFov = math_max( 10, newFov )
-
-    local view = {
-        origin = pos,
-        angles = angles,
-        fov = newFov,
-        drawviewer = false
-    }
-
-    return view
+    DrawBloom(
+        darken, multiply, bloomBlurWidth, bloomBlurHeight, passes,
+        colorMultiply, progress, bloomGreen, bloomBlue
+    )
 end
 
 local function screenEffects()
-    if not isGazing then
-        hook.Remove( "RenderScreenspaceEffects", "TheOrb_Gazing" )
-        return
-    end
+    local progress = gaze.progress( LocalPlayer() )
 
-    local intensity = gazeIntensity()
-
-    if intensity > 0.88 then
-        DrawSharpen( 3, 2 )
+    if progress >= gaze.lockProgress then
+        DrawSharpen( lockedSharpenContrast, lockedSharpenDistance )
     else
-        DrawBloom( bloomDarken, bloomMultiply, 12, 9, bloomPasses, bloomColorMultiply, bloomR, 0.25, 0.25 )
+        drawGazeBloom( progress )
     end
 end
 
-local function drawGazingPlayer( ply )
-    local intensity = gazeIntensity( ply )
+local function drawTrancedPlayer( ply, intensity )
     local blend = render_GetBlend()
 
     render_SetBlend( intensity )
-    render_MaterialOverride( linesMat )
+    render_MaterialOverride( tranceMat )
     ply:DrawModel()
     render_MaterialOverride()
     render_SetBlend( blend )
+end
 
+local function drawGazeBeam( orb, ply )
+    local points = gazeBeamPoints( orb, ply )
+    local pointCount = #points
+    local middle = pointCount / 2
+
+    render_StartBeam( pointCount )
+    render_SetMaterial( beamMat )
+
+    for i = 1, pointCount do
+        local offsetFromMiddle = i - middle
+        local beamWidth = beamCenterWidth - math_abs( offsetFromMiddle )
+
+        render_AddBeam( points[i], beamWidth, i / pointCount, color_white )
+    end
+
+    render_EndBeam()
+end
+
+local function drawOwnGaze( orb, progress )
+    if lineWorld.isDrawing() then return end
+
+    if rift.isBurning() then
+        rift.draw( orb, lineWorld.renderToTexture(), camera.verticalTangent() )
+    end
+
+    presence.draw( orb, progress )
+end
+
+local function drawGazingPlayer( ply )
+    local intensity = gaze.progress( ply )
     local orb = ply:GetNW2Entity( "TheOrb_GazingAt" )
-    if IsValid( orb ) then
-        if ply == LocalPlayer() then
-            drawOrbOverlay( orb, intensity )
-        else
-            local points = gazeBeamPoints( orb, ply )
-            local pointCount = #points
-            local middle = pointCount / 2
+    local isOtherPlayer = ply ~= LocalPlayer()
 
-            render_StartBeam( pointCount )
-            render_SetMaterial( beamMat )
+    if isOtherPlayer then drawTrancedPlayer( ply, intensity ) end
+    if not IsValid( orb ) then return end
 
-            for i = 1, pointCount do
-                local offsetFromMiddle = i - middle
-                local beamWidth = beamCenterWidth - math_abs( offsetFromMiddle )
-
-                render_AddBeam( points[i], beamWidth, i / pointCount, color_white )
-            end
-
-            render_EndBeam()
-        end
+    if isOtherPlayer then
+        drawGazeBeam( orb, ply )
+    else
+        drawOwnGaze( orb, intensity )
     end
 end
 
-local function drawLineWorld()
-    -- Draw black over the skybox if we're drawing LineWorld
-    if not isDrawingLineWorld then return end
-    render_OverrideDepthEnable( true, false )
-    render_SetLightingMode( 2 )
-
-    -- Start 3D cam centered at the origin
-    cam.Start3D( vecZero, EyeAngles() )
-        render_Clear( 60, 0, 0, 255, true, false )
-    cam.End3D()
-
-    render_OverrideDepthEnable( false, false )
-    render_SetLightingMode( 0 )
-end
-
-local function drawGazingPlayers( _, skybox, skybox3d )
-    if skybox then return end
-    if skybox3d then return end
-    local plys = player.GetAll()
-    local plyCount = #plys
+local function drawGazingPlayers( _, isDrawingSkybox, isDrawing3DSkybox )
+    if isDrawingSkybox or isDrawing3DSkybox then return end
 
     cam.Start3D()
-    for i = 1, plyCount do
-        local ply = rawget( plys, i )
-        local plyIsGazing = ply:GetNW2Bool( "TheOrb_IsGazing" )
 
-        if plyIsGazing then
-            drawGazingPlayer( ply )
-        end
+    for _, ply in ipairs( player.GetAll() ) do
+        local plyIsGazing = ply:Alive() and gaze.progress( ply ) > 0
+
+        if plyIsGazing then drawGazingPlayer( ply ) end
     end
+
     cam.End3D()
 end
 
 local function calcMainActivity( ply )
-    local plyIsGazing = ply:GetNW2Bool( "TheOrb_IsGazing", false )
-    if not plyIsGazing then return end
+    if not ply:Alive() then return end
 
-    local intensity = gazeIntensity( ply )
-    if intensity >= 0.1 then
+    if gaze.progress( ply ) >= tranceAnimationStart then
         return ACT_HL2MP_IDLE_ZOMBIE, -1
     end
 end
 
-local function gazeTick()
-    local wasGazing = isGazing
-    local isNowGazing = checkIsGazing()
-
-    if not wasGazing and not isNowGazing then return end
-
-    if wasGazing and isNowGazing then
-        local intensity = gazeIntensity()
-        adjustForGaze( intensity )
-        updateBloom( intensity )
-        return
-    end
-
-    if isNowGazing then
-        -- just started looking
-        isGazing = true
-        sound.PlayFile( "sound/the_orb/chant.mp3", "3d mono", playChant )
-
-        screamSound = screamSound or CreateSound( LocalPlayer(), screamSoundPath )
-        screamSound:Stop()
-
-        passiveNoise = passiveNoise or CreateSound(
-            LocalPlayer(),
-            "synth/brown_noise.wav"
-        )
-        passiveNoise:PlayEx( 0.1, 100 )
-        passiveNoise:SetSoundLevel( 120 )
-
-        timer.Create( "TheOrb_DelayScreaming", 8, 1, function()
-            screamSound:PlayEx( 0.1, 100 )
-            screamSound:SetSoundLevel( 140 )
-        end )
-
-        LocalPlayer():SetDSP( 16, false )
-
-        hook.Add( "CalcView", "TheOrb_Gazing", calcView )
-        hook.Add( "RenderScreenspaceEffects", "TheOrb_Gazing", screenEffects )
-        hook.Add( "PreDrawHalos", "TheOrb_Gazing", function()
-            halo.Add( { LocalPlayer():GetNW2Entity( "TheOrb_GazingAt" ) }, colorBlack, 2, 2, 8, false, true )
-        end )
-        hook.Add( "HUDShouldDraw", "TheOrb_Gazing", function()
-            return false
-        end )
-
-    else
-        -- just looked away
-        isGazing = false
-        hook.Remove( "CalcView", "TheOrb_Gazing" )
-        hook.Remove( "RenderScreenspaceEffects", "TheOrb_Gazing" )
-        hook.Remove( "HUDShouldDraw", "TheOrb_Gazing" )
-        hook.Remove( "PreDrawHalos", "TheOrb_Gazing" )
-        timer.Remove( "TheOrb_DelayScreaming" )
-
-        if chantSound then
-            fadeOutChant( chantSound )
-            chantSound = nil
-        end
-
-        screamSound:Stop()
-        passiveNoise:Stop()
-        LocalPlayer():SetDSP( 0, true )
-
-        baseRift = nil
-        riftSeed = nil
-        lastRiftUpdate = 0
-    end
+local function hideHud()
+    if LocalPlayer():Alive() then return false end
 end
 
-hook.Add( "TheOrb_OrbAdded", "TheOrb_OrbAdded", function()
+local function startScreaming()
+    screamSound:PlayEx( loopStartVolume, loopPitch )
+    screamSound:SetSoundLevel( screamSoundLevel )
+end
+
+local function startGazeEffects()
+    isGazing = true
+    sound.PlayFile( "sound/the_orb/chant.mp3", "3d mono", playChant )
+
+    screamSound = screamSound or CreateSound( LocalPlayer(), gaze.screamSound )
+    screamSound:Stop()
+
+    passiveNoise = passiveNoise or CreateSound( LocalPlayer(), "synth/brown_noise.wav" )
+    passiveNoise:PlayEx( loopStartVolume, loopPitch )
+    passiveNoise:SetSoundLevel( noiseSoundLevel )
+
+    timer.Create( "TheOrb_DelayScreaming", screamDelay, 1, startScreaming )
+
+    LocalPlayer():SetDSP( gazeDsp, false )
+
+    hook.Add( "CalcView", "TheOrb_Gazing", camera.calcView )
+    hook.Add( "RenderScene", "TheOrb_Gazing", camera.renderMergedScene )
+    hook.Add( "PrePlayerDraw", "TheOrb_Gazing", lineWorld.hidesPlayer )
+    hook.Add( "RenderScreenspaceEffects", "TheOrb_Gazing", screenEffects )
+    hook.Add( "HUDShouldDraw", "TheOrb_Gazing", hideHud )
+end
+
+local function startMerge()
+    camera.startMerge()
+
+    screamSound:Stop()
+    timer.Remove( "TheOrb_DelayScreaming" )
+end
+
+local function stopGazeEffects()
+    isGazing = false
+    camera.stopMerge()
+
+    hook.Remove( "CalcView", "TheOrb_Gazing" )
+    hook.Remove( "RenderScene", "TheOrb_Gazing" )
+    hook.Remove( "PrePlayerDraw", "TheOrb_Gazing" )
+    hook.Remove( "RenderScreenspaceEffects", "TheOrb_Gazing" )
+    hook.Remove( "HUDShouldDraw", "TheOrb_Gazing" )
+    timer.Remove( "TheOrb_DelayScreaming" )
+
+    if chantSound then
+        fadeOutChant( chantSound )
+        chantSound = nil
+    end
+
+    screamSound:Stop()
+    passiveNoise:Stop()
+    LocalPlayer():SetDSP( noDsp, true )
+
+    rift.close()
+    presence.close()
+end
+
+local function gazeTick()
+    local ply = LocalPlayer()
+    if not IsValid( ply ) then return end
+
+    local progress = gaze.progress( ply )
+    local isNowGazing = progress > 0
+
+    if isNowGazing and not isGazing then startGazeEffects() end
+    if isGazing and not isNowGazing then stopGazeEffects() end
+    if not isGazing then return end
+
+    local isMerging = progress >= 1 and ply:GetNW2Bool( "TheOrb_IsMerging" )
+
+    if isMerging and not camera.isMerging() then startMerge() end
+    if not isMerging then camera.stopMerge() end
+    if not camera.isMerging() then shakeForGaze( progress ) end
+
+    updateGazeSounds( progress )
+    rift.update( progress )
+end
+
+hook.Add( "TheOrb_OrbAdded", "TheOrb_StartGazeTick", function( orb )
+    orb.RenderOverride = lineWorld.drawOrb
+
     hook.Add( "Tick", "TheOrb_Gazing", gazeTick )
     hook.Add( "CalcMainActivity", "TheOrb_Gazing", calcMainActivity )
     hook.Add( "PostDrawTranslucentRenderables", "TheOrb_Gazing", drawGazingPlayers )
-    hook.Add( "PostDraw2DSkyBox", "TheOrb_LineWorld", drawLineWorld )
+    hook.Add( "PostDraw2DSkyBox", "TheOrb_LineWorld", lineWorld.clearSky )
 end )
 
-hook.Add( "TheOrb_LastOrbRemoved", "TheOrb_LastOrbRemoved", function()
-    timer.Simple( 0, function() -- Delay so the tick hook can finish
-        hook.Remove( "Tick", "TheOrb_Gazing" )
-    end )
+hook.Add( "TheOrb_LastOrbRemoved", "TheOrb_StopGazeTick", function()
+    if isGazing then stopGazeEffects() end
 
+    hook.Remove( "Tick", "TheOrb_Gazing" )
     hook.Remove( "CalcMainActivity", "TheOrb_Gazing" )
     hook.Remove( "PostDrawTranslucentRenderables", "TheOrb_Gazing" )
     hook.Remove( "PostDraw2DSkyBox", "TheOrb_LineWorld" )

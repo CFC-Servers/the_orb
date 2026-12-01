@@ -18,12 +18,11 @@ local ENT = ENT
 ---@field CPPISetOwner ( fun( self: Entity, owner: Player ) )? only present with a prop protection addon
 
 ---@class Player
----@field TargetingOrb Entity?
----@field StartedGazing number?
----@field IsGazing boolean?
+---@field GazeOrb Entity?
+---@field GazeLookStart number?
+---@field GazeMouseMovedAt number?
 ---@field OrbLocked boolean?
 ---@field ScreamLoop integer?
----@field ZappedRagdoll Entity?
 
 ENT.Type = "anim"
 ENT.PrintName = "The Orb"
@@ -61,6 +60,11 @@ function ENT:SetupDataTables()
         self:SetRadius( 750 )
         self:SetEnergyColor( Vector( 255, 0, 0 ) )
     end
+end
+
+---@return number
+function ENT:GetBallRadius()
+    return self:OBBMaxs().x
 end
 
 function ENT:Initialize()

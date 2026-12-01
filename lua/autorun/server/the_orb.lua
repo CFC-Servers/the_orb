@@ -1,21 +1,40 @@
 local IsValid = IsValid
+local CurTime = CurTime
 
 util.AddNetworkString( "TheOrb_Zap" )
 resource.AddWorkshop( "3114953830" )
 
-for _, name in ipairs( file.Find( "the_orb/zap/*.lua", "LUA" ) ) do
-    AddCSLuaFile( "the_orb/zap/" .. name )
+AddCSLuaFile( "the_orb/gaze.lua" )
+AddCSLuaFile( "the_orb/draw.lua" )
+include( "the_orb/gaze.lua" )
+
+for _, folder in ipairs( { "the_orb/zap/", "the_orb/gaze/" } ) do
+    for _, name in ipairs( file.Find( folder .. "*.lua", "LUA" ) ) do
+        AddCSLuaFile( folder .. name )
+    end
 end
 
-local minGazeDuration = 3
-local maxGazeDuration = 21.15
-local lockIntensity = 0.7
-local gazeResetDelay = 0.15
-local screamSound = "ambient/levels/citadel/citadel_ambient_scream_loop1.wav"
+local gaze = TheOrbGaze
 
-local function setWeapon( ply, orb )
-    if not IsValid( orb ) then return end
+local graceDuration = 1.25
+local decayDuration = 0.4
+local riseRate = 1 / gaze.riseDuration
+local decayRate = -1 / decayDuration
 
+local mergeChance = CreateConVar(
+    "the_orb_merge_chance", "0.0025", FCVAR_ARCHIVE,
+    "Chance that a full gaze merges the player with the orb instead of obliterating them", 0, 1
+)
+
+local function setGazeRate( ply, rate )
+    local progress = gaze.progress( ply )
+
+    ply:SetNW2Float( "TheOrb_GazeProgress", progress )
+    ply:SetNW2Float( "TheOrb_GazeRateSetAt", CurTime() )
+    ply:SetNW2Float( "TheOrb_GazeRate", rate )
+end
+
+local function holsterWeapon( ply )
     local weapon = ply:GetActiveWeapon()
     if not IsValid( weapon ) then return end
     if weapon:GetClass() == "none" then return end
@@ -24,125 +43,135 @@ local function setWeapon( ply, orb )
     ply:SelectWeapon( "none" )
 end
 
-local function stopGazing( ply )
-    ply.TargetingOrb = nil
-    ply.StartedGazing = nil
-    ply.IsGazing = nil
+local function lockToOrb( ply )
+    if ply.OrbLocked then return end
 
-    if ply.OrbLocked then ply:UnLock() end
-    ply.OrbLocked = false
-
-    if ply.ScreamLoop then ply:StopLoopingSound( ply.ScreamLoop ) end
-    ply.ScreamLoop = nil
-
-    ply:SetNW2Bool( "TheOrb_IsGazing", false )
-    ply:SetNW2Float( "TheOrb_StartedGazing", 0 )
+    ply.OrbLocked = true
+    ply.ScreamLoop = ply:StartLoopingSound( gaze.screamSound )
+    ply:Lock()
 end
 
--- TODO:
--- the nwfloat "StartedGazing" means 'when the player passed the minGazeDuration threshold'
--- but the ply.StartedGazing var means 'when the player originally looked at the orb'
-local function handlePlayerView( ply )
+local function releaseFromOrb( ply )
+    if not ply.OrbLocked then return end
+
+    ply.OrbLocked = false
+    ply:StopLoopingSound( ply.ScreamLoop )
+    ply:UnLock()
+end
+
+local function clearGaze( ply )
+    releaseFromOrb( ply )
+
+    ply.GazeOrb = nil
+    ply.GazeLookStart = nil
+
+    ply:SetNW2Float( "TheOrb_GazeProgress", 0 )
+    ply:SetNW2Float( "TheOrb_GazeRate", 0 )
+    ply:SetNW2Entity( "TheOrb_GazingAt", NULL )
+    ply:SetNW2Bool( "TheOrb_IsMerging", false )
+end
+
+local function finishGaze( ply, orb )
+    local isMerging = math.random() < mergeChance:GetFloat()
+
+    releaseFromOrb( ply )
+
+    if isMerging then
+        setGazeRate( ply, 0 )
+        ply:SetNW2Bool( "TheOrb_IsMerging", true )
+    end
+
+    orb:Zap( ply, isMerging )
+end
+
+local function trackLookingAway( ply )
+    ply.GazeLookStart = nil
+
+    local progress = gaze.progress( ply )
+
+    if progress < gaze.lockProgress then releaseFromOrb( ply ) end
+
+    if progress == 0 then
+        local hasDecayedAway = ply:GetNW2Float( "TheOrb_GazeRate" ) ~= 0
+        if hasDecayedAway then clearGaze( ply ) end
+
+        return
+    end
+
+    if not gaze.isDecaying( ply ) then setGazeRate( ply, decayRate ) end
+end
+
+local function trackLookingAtOrb( ply, orb )
+    if orb ~= ply.GazeOrb then
+        clearGaze( ply )
+        ply.GazeOrb = orb
+    end
+
+    ply.GazeLookStart = ply.GazeLookStart or CurTime()
+
+    local progress = gaze.progress( ply )
+    local isRising = ply:GetNW2Float( "TheOrb_GazeRate" ) > 0
+    local mouseStillSince = math.max( ply.GazeLookStart, ply.GazeMouseMovedAt or 0 )
+    local mouseStillDuration = CurTime() - mouseStillSince
+    local shouldRise = progress > 0 or mouseStillDuration >= graceDuration
+
+    if shouldRise and not isRising then
+        holsterWeapon( ply )
+        ply:SetNW2Entity( "TheOrb_GazingAt", orb )
+        setGazeRate( ply, riseRate )
+    end
+
+    if progress >= gaze.lockProgress then lockToOrb( ply ) end
+    if progress >= 1 then finishGaze( ply, orb ) end
+end
+
+local function trackGaze( ply )
+    if not ply:Alive() then
+        local isWatchingMerge = ply:GetNW2Bool( "TheOrb_IsMerging" )
+        if ply.GazeOrb and not isWatchingMerge then clearGaze( ply ) end
+
+        return
+    end
+
+    if ply.GotZapped then return end
+
     local target = ply:GetEyeTrace().Entity
-    local isTargetingOrb = IsValid( target ) and target.IsOrb
-    local wasTargetingOrb = ply.TargetingOrb
 
-    if not wasTargetingOrb and not isTargetingOrb then return end
-
-    if wasTargetingOrb and isTargetingOrb then
-        -- Still looking at an orb
-
-        if wasTargetingOrb == target then
-            -- Looking at the same orb
-            local duration = CurTime() - ply.StartedGazing
-
-            -- Don't need to do anything yet
-            if duration < minGazeDuration then
-                return
-            end
-
-            local adjustedDuration = duration - minGazeDuration
-            local intensity = adjustedDuration / maxGazeDuration
-
-            if not ply.IsGazing then
-                -- Is now considered gazing
-                ply.IsGazing = true
-                ply:SetNW2Bool( "TheOrb_IsGazing", true )
-                ply:SetNW2Float( "TheOrb_StartedGazing", CurTime() )
-                ply:SetNW2Entity( "TheOrb_GazingAt", target )
-                setWeapon( ply, target )
-            end
-
-            if intensity >= lockIntensity and not ply.OrbLocked then
-                -- Player becomes orb-locked
-                ply.OrbLocked = true
-                ply.ScreamLoop = ply:StartLoopingSound( screamSound )
-                ply:Lock()
-            end
-
-            if intensity >= 1 then
-                -- Distribute Judgement
-                target:Zap( ply, true )
-
-                ply.TargetingOrb = nil
-                ply.StartedGazing = nil
-                ply.IsGazing = nil
-
-                ply:UnLock()
-                ply.OrbLocked = nil
-
-                ply:StopLoopingSound( ply.ScreamLoop )
-                ply.ScreamLoop = nil
-
-                timer.Simple( gazeResetDelay, function()
-                    if not IsValid( ply ) then return end
-
-                    ply:SetNW2Bool( "TheOrb_IsGazing", false )
-                    ply:SetNW2Float( "TheOrb_StartedGazing", 0 )
-                    ply:SetNW2Entity( "TheOrb_GazingAt", nil )
-                end )
-            end
-
-            return
-        else
-            -- Looking at a new orb
-            stopGazing( ply )
-
-            ply.TargetingOrb = target
-            ply.StartedGazing = CurTime()
-        end
-
-        return
-    end
-
-    if wasTargetingOrb and not isTargetingOrb then
-        -- Stopped looking at an orb
-        stopGazing( ply )
-        return
-    end
-
-    if not wasTargetingOrb and isTargetingOrb then
-        -- Started looking at an orb
-        ply.TargetingOrb = target
-        ply.StartedGazing = CurTime()
+    if IsValid( target ) and target.IsOrb then
+        trackLookingAtOrb( ply, target )
+    else
+        trackLookingAway( ply )
     end
 end
 
 local function trackGazes()
     for _, ply in ipairs( player.GetAll() ) do
-        handlePlayerView( ply )
+        trackGaze( ply )
     end
+end
+
+local function noteMouseMovement( ply, cmd )
+    local mouseMoved = cmd:GetMouseX() ~= 0 or cmd:GetMouseY() ~= 0
+    if mouseMoved then ply.GazeMouseMovedAt = CurTime() end
 end
 
 hook.Add( "TheOrb_OrbAdded", "TheOrb_StartGazeTracking", function()
     hook.Add( "Think", "TheOrb_TrackGazes", trackGazes )
+    hook.Add( "StartCommand", "TheOrb_TrackMouseMovement", noteMouseMovement )
 end )
 
 hook.Add( "TheOrb_LastOrbRemoved", "TheOrb_StopGazeTracking", function()
     hook.Remove( "Think", "TheOrb_TrackGazes" )
+    hook.Remove( "StartCommand", "TheOrb_TrackMouseMovement" )
 
     for _, ply in ipairs( player.GetAll() ) do
-        stopGazing( ply )
+        clearGaze( ply )
+    end
+end )
+
+hook.Add( "TheOrb_OrbRemoved", "TheOrb_ReleaseGazers", function( orb )
+    for _, ply in ipairs( player.GetAll() ) do
+        if ply.GazeOrb == orb then clearGaze( ply ) end
     end
 end )
 
@@ -157,10 +186,7 @@ hook.Add( "EntityTakeDamage", "TheOrb_Revenge", function( ent, dmg )
 end )
 
 hook.Add( "PlayerSpawn", "TheOrb_PlayerReset", function( ply )
-    if IsValid( ply.ZappedRagdoll ) then
-        ply.ZappedRagdoll:Remove()
-        ply.ZappedRagdoll = nil
-    end
+    clearGaze( ply )
 
     ply.GotZapped = nil
     ply:UnSpectate()

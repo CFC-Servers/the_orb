@@ -22,14 +22,6 @@ ENT.ShakeFrequency = 25
 ENT.ShakeDuration = 0.5
 ENT.ShakeRadius = 1200
 ENT.BuzzSound = "ambient/levels/citadel/zapper_ambient_loop1.wav"
-ENT.RagdollVelocityScale = 43
-ENT.RagdollBoneJitter = 25
-ENT.ExtraRagdollVelocity = Vector( 0, 0, 2250 )
-ENT.RagdollOptions = {
-    "models/Humans/Charple01.mdl",
-    "models/Humans/Charple02.mdl",
-    "models/Humans/Charple03.mdl",
-}
 
 ENT.ZapClassBlacklist = {
     hint = true,
@@ -108,50 +100,6 @@ function ENT:CanZap( e )
     return true
 end
 
-function ENT:TossRagdoll( ragdoll, vel )
-    local boneCount = ragdoll:GetPhysicsObjectCount() - 1
-
-    for i = 0, boneCount do
-        local bonePhys = ragdoll:GetPhysicsObjectNum( i )
-
-        if IsValid( bonePhys ) then
-            local jitter = VectorRand() * self.RagdollBoneJitter
-            bonePhys:SetVelocity( vel + jitter )
-        end
-    end
-end
-
-function ENT:GetRandomRagdoll()
-    local options = self.RagdollOptions
-    return options[math.random( 1, #options )]
-end
-
-function ENT:MakePlayerRagdoll( ply )
-    local plyPos = ply:GetPos()
-
-    local awayFromOrb = plyPos - self:GetPos()
-    local vel = awayFromOrb * self.RagdollVelocityScale + self.ExtraRagdollVelocity
-
-    local ragdoll = ents.Create( "prop_ragdoll" )
-    ragdoll.ZapImmune = true
-    ragdoll:SetPos( plyPos )
-    ragdoll:SetModel( self:GetRandomRagdoll() )
-    ragdoll:SetAngles( ply:GetAngles() )
-    ragdoll:SetVelocity( vel )
-    ragdoll:Spawn()
-
-    ply:Spectate( OBS_MODE_CHASE )
-    ply:SpectateEntity( ragdoll )
-
-    if IsValid( ply.ZappedRagdoll ) then
-        ply.ZappedRagdoll:Remove()
-    end
-
-    ply.ZappedRagdoll = ragdoll
-
-    self:TossRagdoll( ragdoll, vel )
-end
-
 function ENT:BroadcastZap( target, isDrain )
     local recipients = RecipientFilter()
     recipients:AddPVS( target:GetPos() )
@@ -163,7 +111,7 @@ function ENT:BroadcastZap( target, isDrain )
     net.Send( recipients )
 end
 
-function ENT:HandlePlayerZap( ply )
+function ENT:HandlePlayerZap( ply, isDrain )
     local plyPos = ply:GetPos()
     local owner = self.CPPIGetOwner and self:CPPIGetOwner() or self:GetOwner()
 
@@ -176,7 +124,11 @@ function ENT:HandlePlayerZap( ply )
     dmg:SetReportedPosition( plyPos )
 
     ply:KillSilent()
-    self:MakePlayerRagdoll( ply )
+
+    if isDrain then
+        ply:Spectate( OBS_MODE_CHASE )
+        ply:SpectateEntity( self )
+    end
 
     hook.Run( "DoPlayerDeath", ply, owner, dmg )
     hook.Run( "PlayerDeath", ply, self, owner )
@@ -206,13 +158,15 @@ function ENT:Zap( target, isDrain )
         self:BroadcastZap( target, isDrain )
     end )
 
-    util.ScreenShake(
-        target:GetPos(),
-        self.ShakeAmplitude,
-        self.ShakeFrequency,
-        self.ShakeDuration,
-        self.ShakeRadius
-    )
+    if not isDrain then
+        util.ScreenShake(
+            target:GetPos(),
+            self.ShakeAmplitude,
+            self.ShakeFrequency,
+            self.ShakeDuration,
+            self.ShakeRadius
+        )
+    end
 
     if target.IsOrb then return end
 
@@ -227,7 +181,7 @@ function ENT:Zap( target, isDrain )
             target:UnLock()
 
             if IsValid( self ) then
-                self:HandlePlayerZap( target )
+                self:HandlePlayerZap( target, isDrain )
             else
                 target.GotZapped = nil
             end

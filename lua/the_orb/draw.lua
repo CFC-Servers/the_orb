@@ -1,0 +1,103 @@
+---@class TheOrbDraw
+TheOrbDraw = TheOrbDraw or {}
+
+---@class TheOrbDraw
+local orbDraw = TheOrbDraw
+
+local math_max = math.max
+local math_sin = math.sin
+
+local mesh_Color = mesh.Color
+local mesh_Position = mesh.Position
+local mesh_AdvanceVertex = mesh.AdvanceVertex
+
+local white = Color( 255, 255, 255 )
+local vertexPos = Vector()
+
+---@param name string
+---@return IMaterial material shows each vertex in its own color and alpha
+function orbDraw.createPaintMaterial( name )
+    return CreateMaterial( name, "UnlitGeneric", {
+        ["$basetexture"] = "color/white",
+        ["$vertexcolor"] = "1",
+        ["$vertexalpha"] = "1",
+        ["$nocull"] = "1",
+    } )
+end
+
+---@param name string
+---@param texture string path shared by the _normal and _dudv textures
+---@return IMaterial material bends what was drawn behind it
+function orbDraw.createWarpMaterial( name, texture )
+    return CreateMaterial( name, "Refract", {
+        ["$normalmap"] = texture .. "_normal",
+        ["$dudvmap"] = texture .. "_dudv",
+        ["$refractamount"] = "0",
+        ["$bluramount"] = "0",
+        ["$vertexalpha"] = "1",
+        ["$vertexcolor"] = "1",
+        ["$translucent"] = "1",
+        ["$forcerefract"] = "1",
+        ["$nofog"] = "1",
+        ["$nocull"] = "1",
+    } )
+end
+
+---@param material IMaterial made by createWarpMaterial
+---@param pos Vector
+---@param size number
+---@param amount number
+function orbDraw.drawWarp( material, pos, size, amount )
+    if amount <= 0 then return end
+
+    material:SetFloat( "$refractamount", amount )
+    render.SetMaterial( material )
+    render.DrawSprite( pos, size, size, white )
+end
+
+function orbDraw.startStencil()
+    render.SetStencilWriteMask( 0xFF )
+    render.SetStencilTestMask( 0xFF )
+    render.SetStencilPassOperation( STENCIL_KEEP )
+    render.SetStencilFailOperation( STENCIL_KEEP )
+    render.SetStencilZFailOperation( STENCIL_KEEP )
+    render.ClearStencil()
+
+    render.SetStencilEnable( true )
+end
+
+---@param x number
+---@param y number
+---@param z number
+---@param shade number brightness of all three color channels, from 0 to 255
+---@param alpha number from 0 to 255
+function orbDraw.paintVertex( x, y, z, shade, alpha )
+    vertexPos:SetUnpacked( x, y, z )
+
+    mesh_Position( vertexPos )
+    mesh_Color( shade, shade, shade, alpha )
+    mesh_AdvanceVertex()
+end
+
+---@param elapsed number
+---@param hold number seconds at full strength
+---@param decay number seconds to fade out after the hold
+---@return number strength from 1 down to 0
+function orbDraw.pulse( elapsed, hold, decay )
+    if elapsed < 0 then return 0 end
+    if elapsed <= hold then return 1 end
+
+    local decayed = ( elapsed - hold ) / decay
+    local remaining = math_max( 0, 1 - decayed )
+
+    return remaining * remaining
+end
+
+---@param now number
+---@param fastRate number
+---@param slowRate number
+---@param phase number
+---@return number flicker wavers between -1 and 1
+function orbDraw.flicker( now, fastRate, slowRate, phase )
+    return math_sin( now * fastRate + phase ) * math_sin( now * slowRate + phase )
+end

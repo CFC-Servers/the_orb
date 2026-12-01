@@ -110,6 +110,11 @@ function fx.drawVoid( paths, width, darkness )
     render.OverrideBlend( false )
 end
 
+local function drawRim( paths, width, color, brightness )
+    render_SetMaterial( fx.rimMat )
+    drawLayer( paths, width, color, brightness, true )
+end
+
 local function drawHalo( paths, size, color, brightness )
     setLayerColor( color, brightness )
     render_SetMaterial( fx.glowMat )
@@ -139,9 +144,8 @@ function fx.drawPaths( paths, width, zap, brightness, whiteness )
     drawLayer( paths, width * bodyWidthScale, zap.color, brightness )
     fx.drawVoid( paths, width * voidWidthScale, brightness * voidStrength * blackness )
 
-    render_SetMaterial( fx.rimMat )
-    drawLayer( paths, width * rimGlowWidthScale, zap.color, rimBrightness, true )
-    drawLayer( paths, width * rimWidthScale, zap.hotColor, rimBrightness, true )
+    drawRim( paths, width * rimGlowWidthScale, zap.color, rimBrightness )
+    drawRim( paths, width * rimWidthScale, zap.hotColor, rimBrightness )
 
     if whiteness > 0 then
         render_SetMaterial( fx.beamMat )

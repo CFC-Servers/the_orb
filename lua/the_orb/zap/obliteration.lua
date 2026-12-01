@@ -30,11 +30,38 @@ local shadowLift = 0.5
 local shadowHoldDuration = 12
 local shadowFadeDuration = 6
 local maxShadows = 16
+local shadowLayerCount = 8
+local shadowEdgeSoftness = 1.6
+local shadowGrainSize = 32
+local shadowSootSize = 256
 
 local flatMat = Material( "models/debug/debugwhite" )
 local down = Vector( 0, 0, -1 )
----@type { ghost: TheOrbZap.Ghost, created: number }[]
+local up = Vector( 0, 0, 1 )
+---@type { ghost: TheOrbZap.Ghost, center: Vector, created: number }[]
 local shadows = {}
+
+local sootRepeats = shadowSootSize / shadowGrainSize
+local sootScale = "scale " .. sootRepeats .. " " .. sootRepeats
+local sootMat = CreateMaterial( "TheOrb_ShadowSoot", "UnlitGeneric", {
+    ["$basetexture"] = "detail/noise_detail_01",
+    ["$basetexturetransform"] = "center 0.5 0.5 " .. sootScale .. " rotate 0 translate 0 0",
+    ["$vertexcolor"] = 1,
+    ["$ignorez"] = 1,
+    ["$nofog"] = 1,
+} )
+
+local sootColor = Color( 0, 0, 0 )
+local layerEyePos = Vector()
+local layerOffsets = {}
+
+for layer = 1, shadowLayerCount do
+    local angle = 2 * math.pi * layer / shadowLayerCount
+    local offsetX = math.cos( angle ) * shadowEdgeSoftness
+    local offsetY = math.sin( angle ) * shadowEdgeSoftness
+
+    layerOffsets[layer] = Vector( offsetX, offsetY, 0 )
+end
 
 ---@param zap TheOrbZap.Zap
 function fx.startObliteration( zap )
@@ -124,8 +151,10 @@ local function leaveShadow( zap, now )
 
     fx.transformGhost( ghost, projection )
 
+    local center = Vector( tr.HitPos.x, tr.HitPos.y, groundHeight )
+
     zap.ghost = nil
-    table_insert( shadows, { ghost = ghost, created = now } )
+    table_insert( shadows, { ghost = ghost, center = center, created = now } )
 
     if #shadows > maxShadows then
         fx.removeGhost( table_remove( shadows, 1 ).ghost )
@@ -158,8 +187,70 @@ function fx.drawObliteration( zap, now, age )
     drawFlatGhost( ghost, isWhiteHot and 1 or 0, 1 - charred )
 end
 
+local function markSilhouette( ghost, eyePos, offset )
+    layerEyePos:Set( eyePos )
+    layerEyePos:Add( offset )
+
+    render.SetStencilCompareFunction( STENCIL_ALWAYS )
+    render.SetStencilPassOperation( STENCIL_REPLACE )
+    render.OverrideColorWriteEnable( true, false )
+
+    cam.Start3D( layerEyePos )
+    fx.drawGhost( ghost )
+    cam.End3D()
+
+    render.OverrideColorWriteEnable( false, false )
+end
+
+local function darkenSilhouette( center )
+    render.SetStencilCompareFunction( STENCIL_EQUAL )
+    render.SetStencilPassOperation( STENCIL_ZERO )
+
+    render.SetMaterial( sootMat )
+    render.DrawQuadEasy( center, up, shadowSootSize, shadowSootSize, sootColor, 0 )
+end
+
+local function drawSootShadow( entry, eyePos, opacity )
+    local shade = 255 * opacity
+
+    sootColor.r = shade
+    sootColor.g = shade
+    sootColor.b = shade
+
+    for layer = 1, shadowLayerCount do
+        markSilhouette( entry.ghost, eyePos, layerOffsets[layer] )
+        darkenSilhouette( entry.center )
+    end
+end
+
+local function startSootPass()
+    TheOrbDraw.startStencil()
+    render.SetStencilReferenceValue( 1 )
+
+    render.MaterialOverride( flatMat )
+    render.OverrideDepthEnable( true, false )
+    render.OverrideBlend( true, BLEND_ZERO, BLEND_ONE_MINUS_SRC_COLOR, BLENDFUNC_ADD )
+end
+
+local function endSootPass()
+    render.OverrideBlend( false )
+    render.OverrideDepthEnable( false, false )
+    render.MaterialOverride()
+
+    render.SetStencilCompareFunction( STENCIL_ALWAYS )
+    render.SetStencilPassOperation( STENCIL_KEEP )
+    render.SetStencilEnable( false )
+end
+
 ---@param now number
 function fx.drawShadows( now )
+    if #shadows == 0 then return end
+    if TheOrbGaze.lineWorld.isDrawing() then return end
+
+    local eyePos = EyePos()
+
+    startSootPass()
+
     for index = #shadows, 1, -1 do
         local entry = shadows[index]
         local age = now - entry.created
@@ -169,7 +260,9 @@ function fx.drawShadows( now )
             fx.removeGhost( entry.ghost )
             table_remove( shadows, index )
         else
-            drawFlatGhost( entry.ghost, 0, 1 - math_max( 0, fading ) )
+            drawSootShadow( entry, eyePos, 1 - math_max( 0, fading ) )
         end
     end
+
+    endSootPass()
 end

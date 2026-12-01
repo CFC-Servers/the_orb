@@ -40,6 +40,7 @@ TheOrbZap = TheOrbZap or {}
 ---@field struck boolean? the strike effects have started
 ---@field closed boolean? the impact effect has finished
 
+include( "the_orb/draw.lua" )
 include( "the_orb/zap/textures.lua" )
 include( "the_orb/zap/paths.lua" )
 include( "the_orb/zap/beams.lua" )
@@ -47,8 +48,10 @@ include( "the_orb/zap/screen.lua" )
 include( "the_orb/zap/ghost.lua" )
 include( "the_orb/zap/drain.lua" )
 include( "the_orb/zap/obliteration.lua" )
+include( "the_orb/zap/shadow_view.lua" )
 
 local fx = TheOrbZap
+local orbDraw = TheOrbDraw
 
 local math_max = math.max
 local math_min = math.min
@@ -102,31 +105,22 @@ local crackWidth = 16
 local targetMinRadius = 30
 local targetMaxRadius = 300
 local playerEyeDrop = Vector( 0, 0, 10 )
+local playerLowestStrikeHeight = 0.45
+local strikeSpread = 0.6
 
 local contactFlashDuration = 0.05
 local contactFlashScale = 4
 
 local emergenceWarpSize = 34
 local emergenceWarpAmount = 0.06
+local emergenceWarpInset = 9
 local rippleDuration = 0.25
 local rippleStartScale = 0.8
 local rippleEndScale = 2.2
 local rippleAmount = 0.04
 
 local whiteEnergy = Vector( 255, 255, 255 )
-local warpColor = Color( 255, 255, 255 )
-local warpMat = CreateMaterial( "TheOrb_ZapDistortion", "Refract", {
-    ["$normalmap"] = "particle/warp1_normal",
-    ["$dudvmap"] = "particle/warp1_dudv",
-    ["$refractamount"] = "0",
-    ["$bluramount"] = "0",
-    ["$vertexalpha"] = "1",
-    ["$vertexcolor"] = "1",
-    ["$translucent"] = "1",
-    ["$forcerefract"] = "1",
-    ["$nofog"] = "1",
-    ["$nocull"] = "1",
-} )
+local warpMat = orbDraw.createWarpMaterial( "TheOrb_ZapDistortion", "particle/warp1" )
 
 ---@type TheOrbZap.Zap[]
 local zaps = {}
@@ -151,23 +145,13 @@ local function buildStrokes()
     return strokes, at + restrokeHold + strokeDecay + afterglowDuration
 end
 
-local function pulse( elapsed, hold, decay )
-    if elapsed < 0 then return 0 end
-    if elapsed <= hold then return 1 end
-
-    local decayed = ( elapsed - hold ) / decay
-    local remaining = math_max( 0, 1 - decayed )
-
-    return remaining * remaining
-end
-
 local function channelBrightness( zap, age )
     local afterglowRemaining = math_max( 0, 1 - age / zap.lifetime )
     local brightness = afterglowBrightness * afterglowRemaining
 
     for _, stroke in ipairs( zap.strokes ) do
         local sinceStroke = age - stroke.at
-        local strokeBrightness = stroke.strength * pulse( sinceStroke, stroke.hold, strokeDecay )
+        local strokeBrightness = stroke.strength * orbDraw.pulse( sinceStroke, stroke.hold, strokeDecay )
 
         brightness = math_max( brightness, strokeBrightness )
     end
@@ -180,7 +164,7 @@ local function channelWhiteness( zap, age )
 
     for _, stroke in ipairs( zap.strokes ) do
         local sinceStroke = age - stroke.at
-        local strokeWhiteness = pulse( sinceStroke, stroke.whiteHold, whiteDecay )
+        local strokeWhiteness = orbDraw.pulse( sinceStroke, stroke.whiteHold, whiteDecay )
 
         whiteness = math_max( whiteness, strokeWhiteness )
     end
@@ -279,14 +263,6 @@ local function drawStrike( zap, now, age )
     end
 end
 
-local function drawWarp( pos, size, amount )
-    if amount <= 0 then return end
-
-    warpMat:SetFloat( "$refractamount", amount )
-    render.SetMaterial( warpMat )
-    render.DrawSprite( pos, size, size, warpColor )
-end
-
 local function drawWarps( now )
     -- the warp material samples this copy of the frame
     render.UpdateRefractTexture()
@@ -295,7 +271,10 @@ local function drawWarps( now )
         local age = now - zap.strikeAt
 
         if age >= 0 then
-            drawWarp( zap.startPos, emergenceWarpSize, emergenceWarpAmount * channelBrightness( zap, age ) )
+            local warpPos = zap.startPos - zap.direction * emergenceWarpInset
+            local warpAmount = emergenceWarpAmount * channelBrightness( zap, age )
+
+            orbDraw.drawWarp( warpMat, warpPos, emergenceWarpSize, warpAmount )
         end
 
         if age >= 0 and age < rippleDuration and not zap.targetIsOrb then
@@ -304,7 +283,7 @@ local function drawWarps( now )
             local size = zap.targetRadius * scale
             local amount = rippleAmount * ( 1 - spread )
 
-            drawWarp( zap.endPos, size, amount )
+            orbDraw.drawWarp( warpMat, zap.endPos, size, amount )
         end
     end
 end
@@ -346,17 +325,33 @@ end
 
 hook.Add( "PostDrawTranslucentRenderables", "TheOrb_DrawZaps", drawZaps )
 
-local function strikePoint( target )
-    if target:IsPlayer() then return target:EyePos() - playerEyeDrop end
+local function playerStrikePoint( ply )
+    local head = ply:EyePos() - playerEyeDrop
+    local lowest = LerpVector( playerLowestStrikeHeight, ply:GetPos(), head )
 
-    return target:WorldSpaceCenter()
+    return LerpVector( math.random(), lowest, head )
+end
+
+local function strikePoint( target )
+    if target.IsOrb then return target:WorldSpaceCenter() end
+    if target:IsPlayer() then return playerStrikePoint( target ) end
+
+    local reach = ( target:OBBMaxs() - target:OBBMins() ) * strikeSpread / 2
+
+    local offset = Vector(
+        math_Rand( -reach.x, reach.x ),
+        math_Rand( -reach.y, reach.y ),
+        math_Rand( -reach.z, reach.z )
+    )
+
+    return target:LocalToWorld( target:OBBCenter() + offset )
 end
 
 local function addZap( orb, target, isDrain )
     local orbPos = orb:GetPos()
     local endPos = strikePoint( target )
     local direction = ( endPos - orbPos ):GetNormalized()
-    local startPos = orbPos + direction * orb:OBBMaxs().x
+    local startPos = orbPos + direction * orb:GetBallRadius()
 
     local energy = orb:GetEnergyColor()
     local hotEnergy = ( energy + whiteEnergy ) / 2
@@ -410,7 +405,13 @@ net.Receive( "TheOrb_Zap", function()
         target.DiedFromOrb = true
     end
 
-    addZap( orb, target, isDrain )
+    local isOwnZap = target == LocalPlayer()
+    local isOwnDrain = isDrain and isOwnZap
+    local isOwnObliteration = isOwnZap and not isDrain
+
+    if not isOwnDrain then addZap( orb, target, isDrain ) end
+    if isOwnObliteration then fx.watchOwnShadow( orb, target ) end
+
     orb:StartZap( target )
 end )
 
