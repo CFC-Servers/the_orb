@@ -153,13 +153,30 @@ local function screenEffects()
 end
 
 local function drawOwnGaze( orb, progress )
-    if lineWorld.isDrawing() then return end
+    if lineWorld.isDrawingTexture() then return end
 
-    if rift.isBurning() then
+    local isPartlyBurned = rift.isBurning() and not rift.hasCollapsed()
+
+    if isPartlyBurned then
         rift.draw( orb, lineWorld.renderToTexture(), camera.verticalTangent() )
     end
 
     presence.draw( orb, progress )
+end
+
+local collapsedView = { drawhud = true, drawviewmodel = false, dopostprocess = true }
+
+local function renderScene( origin, angles, fov )
+    if camera.isMerging() then return camera.renderMergedScene( origin, angles, fov ) end
+    if not rift.hasCollapsed() then return end
+
+    collapsedView.origin = origin
+    collapsedView.angles = angles
+    collapsedView.fov = fov
+
+    lineWorld.render( collapsedView )
+
+    return true
 end
 
 local function drawGazingPlayer( ply )
@@ -221,8 +238,9 @@ local function startGazeEffects()
 
     LocalPlayer():SetDSP( gazeDsp, false )
 
-    hook.Add( "CalcView", "TheOrb_Gazing", camera.calcView )
-    hook.Add( "RenderScene", "TheOrb_Gazing", camera.renderMergedScene )
+    -- ULib runs hooks with this priority before other addons' camera hooks
+    hook.Add( "CalcView", "TheOrb_Gazing", camera.calcView, HOOK_HIGH )
+    hook.Add( "RenderScene", "TheOrb_Gazing", renderScene )
     hook.Add( "PrePlayerDraw", "TheOrb_Gazing", lineWorld.hidesPlayer )
     hook.Add( "RenderScreenspaceEffects", "TheOrb_Gazing", screenEffects )
     hook.Add( "HUDShouldDraw", "TheOrb_Gazing", hideHud )

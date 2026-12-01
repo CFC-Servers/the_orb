@@ -11,6 +11,7 @@ local minSegmentLength = 35
 local maxSegments = 64
 local displacementRatio = 0.3
 local maxDisplacement = 40
+local smallestDisplacementShare = 0.3
 
 local branchSpread = 0.8
 local branchMinReach = 0.2
@@ -27,8 +28,17 @@ local function hitsWorld( from, to )
     return worldTrace.output.Hit
 end
 
-local function displaceClearOfWorld( middle, displacement )
-    local offset = VectorRand() * displacement
+local function sidewaysOffset( direction, displacement )
+    local offset = VectorRand()
+    offset:Sub( direction * offset:Dot( direction ) )
+    offset:Normalize()
+    offset:Mul( displacement * math_Rand( smallestDisplacementShare, 1 ) )
+
+    return offset
+end
+
+local function displaceClearOfWorld( middle, direction, displacement )
+    local offset = sidewaysOffset( direction, displacement )
     if not hitsWorld( middle, middle + offset ) then return middle + offset end
     if not hitsWorld( middle, middle - offset ) then return middle - offset end
 
@@ -50,7 +60,8 @@ function fx.buildPath( points, startPos, endPos, minLength )
 
     local middle = ( startPos + endPos ) / 2
     local displacement = math_min( length * displacementRatio, maxDisplacement )
-    local displaced = displaceClearOfWorld( middle, displacement )
+    local direction = ( endPos - startPos ) / length
+    local displaced = displaceClearOfWorld( middle, direction, displacement )
 
     fx.buildPath( points, startPos, displaced, minLength )
     fx.buildPath( points, displaced, endPos, minLength )

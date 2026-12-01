@@ -14,10 +14,10 @@ local EyeAngles = EyeAngles
 
 local math_min = math.min
 local math_max = math.max
-local math_abs = math.abs
 local math_sin = math.sin
 local math_cos = math.cos
 local math_ceil = math.ceil
+local math_sqrt = math.sqrt
 local math_Rand = math.Rand
 local math_Clamp = math.Clamp
 
@@ -26,8 +26,6 @@ local mesh_End = mesh.End
 
 local cam_End3D = cam.End3D
 local cam_Start3D = cam.Start3D
-local cam_PopModelMatrix = cam.PopModelMatrix
-local cam_PushModelMatrix = cam.PushModelMatrix
 
 local render_SetBlend = render.SetBlend
 local render_SetMaterial = render.SetMaterial
@@ -41,26 +39,7 @@ local arrivalProgress = 0.04
 local headBone = "ValveBiped.Bip01_Head1"
 local eyeLift = 3
 
-local coneSides = 24
-local coneGrowthPower = 1.5
-local coneFaintest = 0.14
-local coneDarkest = 0.68
-local coneBreathRate = 0.2
-local coneBreathSize = 0.05
-local axisViewStart = 0.9
-local axisViewEnd = 0.995
-
-local edgeSegments = 18
-local edgeGapChance = 0.2
-local edgeFaintestHeat = 0.6
-local edgeFaintest = 0.4
-local edgeRestBrightness = 0.8
-local edgeFlickerSize = 0.2
-local edgeFlickerFastRate = 9
-local edgeFlickerSlowRate = 2.3
-local edgePhaseStep = 1.7
-
-local strandCount = 14
+local strandCount = 24
 local fewestStrands = 3
 local headScatter = 3
 local strandSpread = 0.8
@@ -72,64 +51,61 @@ local dashLength = 0.12
 local dashSlowestRate = 0.3
 local dashFastestRate = 0.5
 
+local flakeSizePower = 3
+local flakeLargest = 5
+local flakeSlimmestWaist = 0.2
+local flakeFattestWaist = 0.7
+local flakeMostLopsided = 0.35
+local flakeCount = 90
+local fewestFlakes = 2
+local flakeGrowthPower = 2
+local flakeSlowestRate = 0.25
+local flakeFastestRate = 0.5
+local flakeEasePower = 3
+local flakeBendPower = 6
+local flakeFadeIn = 0.08
+local flakeShortest = 1
+local flakeStretchPerSpeed = 0.035
+local flakeLongestStreak = 14
+local flakeNarrowest = 0.2
+local flakeWidest = 1.2
+local flakeEmberChance = 0.3
+local flakeFaintestHeat = 0.4
+local flakeOrbScatter = 0.6
+local bodyHalfWidth = 4
+local bodyTop = 4
+local bodyBottom = -12
+
 local victimMark = 1
 local victimDarkest = 0.88
 local victimDarkenPower = 0.8
 local faintestMark = 0.02
 local rimShift = 0.05
-local rimBrightness = 0.75
+local rimBrightness = 0.35
 local linesFaintest = 0.5
 local linesStartAboveHead = 10
 
 local flatMat = Material( "models/debug/debugwhite" )
 local linesMat = Material( "models/XQM/LightLinesRed_tool" )
-local shadowMat = orbDraw.createPaintMaterial( "TheOrb_TetherShadow" )
 local emberMat = orbDraw.createPaintMaterial( "TheOrb_TetherEmber" )
 
-local coneMesh = Mesh()
-local edgeHeats = {}
 local strands = {}
+local flakes = {}
 
 local worldUp = Vector( 0, 0, 1 )
 local tint = Vector()
 local axis = Vector()
-local toMiddle = Vector()
-local matrixScale = Vector()
 local rimAngles = Angle()
-local coneMatrix = Matrix()
 
 local now = 0
 local arrival = 0
 local growth = 0
 local conversion = 0
 
+local sideX, sideY, sideZ = 0, 0, 0
+local riseX, riseY, riseZ = 0, 0, 0
 local lineStartX, lineStartY, lineStartZ = 0, 0, 0
 local lineEndX, lineEndY, lineEndZ = 0, 0, 0
-
-local function buildConeMesh()
-    local angleStep = tau / coneSides
-
-    mesh_Begin( coneMesh, MATERIAL_TRIANGLES, coneSides )
-
-    for side = 1, coneSides do
-        local fromAngle = ( side - 1 ) * angleStep
-        local toAngle = side * angleStep
-
-        paintVertex( 0, 0, 0, 0, fullShade )
-        paintVertex( 1, math_cos( fromAngle ), math_sin( fromAngle ), 0, fullShade )
-        paintVertex( 1, math_cos( toAngle ), math_sin( toAngle ), 0, fullShade )
-    end
-
-    mesh_End()
-end
-
-local function buildEdgeHeats()
-    for i = 1, edgeSegments * 2 do
-        local isGap = math_Rand( 0, 1 ) < edgeGapChance
-
-        edgeHeats[i] = isGap and 0 or math_Rand( edgeFaintestHeat, 1 )
-    end
-end
 
 local function buildStrands()
     for i = 1, strandCount do
@@ -149,18 +125,32 @@ local function buildStrands()
     end
 end
 
-buildConeMesh()
-buildEdgeHeats()
-buildStrands()
+local function buildFlakes()
+    for i = 1, flakeCount do
+        local endAngle = math_Rand( 0, tau )
+        local endReach = math_Rand( 0, flakeOrbScatter )
+        local isEmber = math_Rand( 0, 1 ) < flakeEmberChance
+        local size = math_Rand( 0, 1 ) ^ flakeSizePower
 
-local function placeMatrix( matrix, pos, angle, length, radius )
-    matrixScale:SetUnpacked( length, radius, radius )
-
-    matrix:Identity()
-    matrix:Translate( pos )
-    matrix:Rotate( angle )
-    matrix:Scale( matrixScale )
+        flakes[i] = {
+            startX = math_Rand( -bodyHalfWidth, bodyHalfWidth ),
+            startY = math_Rand( -bodyHalfWidth, bodyHalfWidth ),
+            startZ = math_Rand( bodyBottom, bodyTop ),
+            endSide = math_cos( endAngle ) * endReach,
+            endRise = math_sin( endAngle ) * endReach,
+            length = Lerp( size, flakeShortest, flakeLargest ),
+            width = Lerp( size, flakeNarrowest, flakeWidest ),
+            waist = math_Rand( flakeSlimmestWaist, flakeFattestWaist ),
+            lopsided = math_Rand( flakeMostLopsided, 1 ),
+            heat = isEmber and math_Rand( flakeFaintestHeat, 1 ) or 0,
+            rate = math_Rand( flakeSlowestRate, flakeFastestRate ),
+            phase = math_Rand( 0, 1 ),
+        }
+    end
 end
+
+buildStrands()
+buildFlakes()
 
 local function startFrame( orb, progress )
     now = CurTime()
@@ -215,7 +205,6 @@ local function drawRim( ply )
     render_SetBlend( conversion * arrival )
 
     drawShiftedModel( ply, rimShift )
-    drawShiftedModel( ply, -rimShift )
 end
 
 local function drawClimbingLines( ply, headZ, feetZ )
@@ -250,9 +239,32 @@ local function drawVictim( ply, headZ, feetZ )
     render_SetBlend( blend )
 end
 
-local function setLine( startX, startY, startZ, endX, endY, endZ )
-    lineStartX, lineStartY, lineStartZ = startX, startY, startZ
-    lineEndX, lineEndY, lineEndZ = endX, endY, endZ
+local function aimAcrossOrb( orbPos, head )
+    axis:Set( orbPos )
+    axis:Sub( head )
+    axis:Normalize()
+
+    local side = axis:Cross( worldUp )
+    if side:LengthSqr() < 0.001 then side:SetUnpacked( 1, 0, 0 ) end
+    side:Normalize()
+
+    local rise = axis:Cross( side )
+
+    sideX, sideY, sideZ = side:Unpack()
+    riseX, riseY, riseZ = rise:Unpack()
+end
+
+local function setPath( path, head, orbPos, spread )
+    local endSide = path.endSide * spread
+    local endRise = path.endRise * spread
+
+    lineStartX = head.x + path.startX
+    lineStartY = head.y + path.startY
+    lineStartZ = head.z + path.startZ
+
+    lineEndX = orbPos.x + sideX * endSide + riseX * endRise
+    lineEndY = orbPos.y + sideY * endSide + riseY * endRise
+    lineEndZ = orbPos.z + sideZ * endSide + riseZ * endRise
 end
 
 local function lineVertex( along, shade, alpha )
@@ -261,19 +273,6 @@ local function lineVertex( along, shade, alpha )
     local z = lineStartZ + ( lineEndZ - lineStartZ ) * along
 
     paintVertex( x, y, z, shade, alpha )
-end
-
-local function drawEdge( firstHeat, strength )
-    for segment = 1, edgeSegments do
-        local heat = edgeHeats[firstHeat + segment]
-        local phase = segment * edgePhaseStep
-        local flicker = orbDraw.flicker( now, edgeFlickerFastRate, edgeFlickerSlowRate, phase )
-        local glow = fullShade * heat * ( edgeRestBrightness + edgeFlickerSize * flicker )
-        local alpha = heat > 0 and fullShade * strength or 0
-
-        lineVertex( ( segment - 1 ) / edgeSegments, glow, alpha )
-        lineVertex( segment / edgeSegments, glow, alpha )
-    end
 end
 
 local function drawStrand( strand, fade )
@@ -294,91 +293,82 @@ local function drawStrand( strand, fade )
 end
 
 local function drawStrands( head, orbPos, spread, shown )
-    local headX, headY, headZ = head:Unpack()
-    local orbX, orbY, orbZ = orbPos:Unpack()
-    local side = axis:Cross( worldUp )
-    side:Normalize()
+    local shownCount = math_ceil( shown )
 
-    local rise = axis:Cross( side )
-    local sideX, sideY, sideZ = side:Unpack()
-    local riseX, riseY, riseZ = rise:Unpack()
+    mesh_Begin( MATERIAL_LINES, shownCount * ( dashCount + 2 ) )
 
-    for i = 1, math_ceil( shown ) do
-        local strand = strands[i]
-        local endSide = strand.endSide * spread
-        local endRise = strand.endRise * spread
-
-        setLine(
-            headX + strand.startX, headY + strand.startY, headZ + strand.startZ,
-            orbX + sideX * endSide + riseX * endRise,
-            orbY + sideY * endSide + riseY * endRise,
-            orbZ + sideZ * endSide + riseZ * endRise
-        )
-
-        drawStrand( strand, math_min( shown - i + 1, 1 ) )
+    for i = 1, shownCount do
+        setPath( strands[i], head, orbPos, spread )
+        drawStrand( strands[i], math_min( shown - i + 1, 1 ) )
     end
+
+    mesh_End()
 end
 
-local function drawEdges( head, orbPos, radius, strength )
-    local headX, headY, headZ = head:Unpack()
-    local orbX, orbY, orbZ = orbPos:Unpack()
-    local outward = axis:Cross( toMiddle )
-    outward:Normalize()
+local function drawFlake( flake, fade, eyeX, eyeY, eyeZ )
+    local pathX = lineEndX - lineStartX
+    local pathY = lineEndY - lineStartY
+    local pathZ = lineEndZ - lineStartZ
+    local pathLength = math_sqrt( pathX * pathX + pathY * pathY + pathZ * pathZ )
+    local aimX, aimY, aimZ = pathX / pathLength, pathY / pathLength, pathZ / pathLength
 
-    local outX, outY, outZ = outward:Unpack()
+    local age = ( now * flake.rate + flake.phase ) % 1
+    local along = age ^ flakeEasePower
+    local speed = flakeEasePower * age ^ ( flakeEasePower - 1 ) * flake.rate * pathLength
+    local length = math_min( flake.length + speed * flakeStretchPerSpeed, flakeLongestStreak )
 
-    setLine( headX, headY, headZ, orbX + outX * radius, orbY + outY * radius, orbZ + outZ * radius )
-    drawEdge( 0, strength )
+    local straightOffset = 1 - along
+    local bend = straightOffset ^ flakeBendPower - straightOffset
+    local tipX = lineStartX + pathX * along + flake.startX * bend
+    local tipY = lineStartY + pathY * along + flake.startY * bend
+    local tipZ = lineStartZ + pathZ * along + flake.startZ * bend
 
-    setLine( headX, headY, headZ, orbX - outX * radius, orbY - outY * radius, orbZ - outZ * radius )
-    drawEdge( edgeSegments, strength )
+    local toEyeX, toEyeY, toEyeZ = eyeX - tipX, eyeY - tipY, eyeZ - tipZ
+    local acrossX = aimY * toEyeZ - aimZ * toEyeY
+    local acrossY = aimZ * toEyeX - aimX * toEyeZ
+    local acrossZ = aimX * toEyeY - aimY * toEyeX
+    local acrossLength = math_sqrt( acrossX * acrossX + acrossY * acrossY + acrossZ * acrossZ )
+    local halfWidth = flake.width / math_max( acrossLength, 0.001 )
+
+    local waist = length * flake.waist
+    local waistX, waistY, waistZ = tipX - aimX * waist, tipY - aimY * waist, tipZ - aimZ * waist
+    local narrowHalf = halfWidth * flake.lopsided
+    local alpha = fullShade * fade * math_min( age / flakeFadeIn, 1 )
+    local glow = fullShade * flake.heat
+
+    paintVertex( tipX, tipY, tipZ, glow, alpha )
+    paintVertex( waistX + acrossX * halfWidth, waistY + acrossY * halfWidth, waistZ + acrossZ * halfWidth, 0, alpha )
+    paintVertex( tipX - aimX * length, tipY - aimY * length, tipZ - aimZ * length, 0, 0 )
+    paintVertex( waistX - acrossX * narrowHalf, waistY - acrossY * narrowHalf, waistZ - acrossZ * narrowHalf, 0, alpha )
 end
 
-local function sideViewVisibility( head, orbPos )
-    toMiddle:Set( head )
-    toMiddle:Add( orbPos )
-    toMiddle:Mul( 0.5 )
-    toMiddle:Sub( EyePos() )
-    toMiddle:Normalize()
+local function drawFlakes( head, orbPos, spread, shown )
+    local shownCount = math_ceil( shown )
+    local eyeX, eyeY, eyeZ = EyePos():Unpack()
 
-    local alignment = math_abs( axis:Dot( toMiddle ) )
-    local alongAxis = ( alignment - axisViewStart ) / ( axisViewEnd - axisViewStart )
+    mesh_Begin( MATERIAL_QUADS, shownCount )
 
-    return 1 - math_Clamp( alongAxis, 0, 1 )
+    for i = 1, shownCount do
+        setPath( flakes[i], head, orbPos, spread )
+        drawFlake( flakes[i], math_min( shown - i + 1, 1 ), eyeX, eyeY, eyeZ )
+    end
+
+    mesh_End()
 end
 
-local function drawLink( orb, head )
+local function drawStream( orb, head )
     local orbPos = orb:GetPos()
-
-    axis:Set( orbPos )
-    axis:Sub( head )
-
-    local length = axis:Length()
-    axis:Normalize()
-
-    local breath = 1 + coneBreathSize * math_sin( now * coneBreathRate * tau )
-    local radius = orb:GetBallRadius() * growth ^ coneGrowthPower * breath
-    local visibility = sideViewVisibility( head, orbPos ) * arrival
+    local spread = orb:GetBallRadius() * growth
     local shownStrands = Lerp( growth, fewestStrands, strandCount ) * arrival
-    local lineCount = edgeSegments * 2 + math_ceil( shownStrands ) * ( dashCount + 2 )
+    local shownFlakes = Lerp( growth ^ flakeGrowthPower, fewestFlakes, flakeCount ) * arrival
 
-    placeMatrix( coneMatrix, head, axis:Angle(), length, radius )
-
-    shadowMat:SetFloat( "$alpha", Lerp( growth, coneFaintest, coneDarkest ) * visibility )
-    render_SetMaterial( shadowMat )
-
-    cam_PushModelMatrix( coneMatrix )
-    coneMesh:Draw()
-    cam_PopModelMatrix()
+    aimAcrossOrb( orbPos, head )
 
     emberMat:SetFloat( "$alpha", 1 )
     render_SetMaterial( emberMat )
-    mesh_Begin( MATERIAL_LINES, lineCount )
 
-    drawEdges( head, orbPos, radius, Lerp( growth, edgeFaintest, 1 ) * visibility )
-    drawStrands( head, orbPos, radius * strandSpread, shownStrands )
-
-    mesh_End()
+    drawStrands( head, orbPos, spread * strandSpread, shownStrands )
+    drawFlakes( head, orbPos, orb:GetBallRadius(), shownFlakes )
 end
 
 ---@param orb TheOrb
@@ -393,5 +383,5 @@ function tether.draw( orb, ply, progress )
     startFrame( orb, progress )
 
     drawVictim( ply, head.z, feet.z )
-    drawLink( orb, head )
+    drawStream( orb, head )
 end

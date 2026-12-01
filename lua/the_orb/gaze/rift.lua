@@ -311,15 +311,15 @@ function rift.isBurning()
     return burnShown > pacing.dormantBurn
 end
 
+---@return boolean hasCollapsed the line world covers the whole view
+function rift.hasCollapsed()
+    return burnShown >= pacing.collapsedBurn
+end
+
 ---@param orb TheOrb
 ---@param lineWorldRT ITexture
 ---@param verticalTangent number half the view's height at a distance of one unit
 function rift.draw( orb, lineWorldRT, verticalTangent )
-    if burnShown >= pacing.collapsedBurn then
-        render_DrawTextureToScreen( lineWorldRT )
-        return
-    end
-
     local distance = EyePos():Distance( orb:GetPos() )
     local viewHalfHeight = distance * verticalTangent
     local hasEdge = edgeShown > edgeDormant

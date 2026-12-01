@@ -21,11 +21,6 @@ local decayDuration = 0.4
 local riseRate = 1 / gaze.riseDuration
 local decayRate = -1 / decayDuration
 
-local mergeChance = CreateConVar(
-    "the_orb_merge_chance", "0.0025", FCVAR_ARCHIVE,
-    "Chance that a full gaze merges the player with the orb instead of obliterating them", 0, 1
-)
-
 local function setGazeRate( ply, rate )
     local progress = gaze.progress( ply )
 
@@ -72,7 +67,7 @@ local function clearGaze( ply )
 end
 
 local function finishGaze( ply, orb )
-    local isMerging = math.random() < mergeChance:GetFloat()
+    local isMerging = math.random() < orb:GetMergeChance()
 
     releaseFromOrb( ply )
 
@@ -137,7 +132,9 @@ local function trackGaze( ply )
 
     local target = ply:GetEyeTrace().Entity
 
-    if IsValid( target ) and target.IsOrb then
+    local isGazingOrb = IsValid( target ) and target.IsOrb and target:GetGazesPlayers()
+
+    if isGazingOrb then
         trackLookingAtOrb( ply, target )
     else
         trackLookingAway( ply )
@@ -178,6 +175,7 @@ end )
 hook.Add( "EntityTakeDamage", "TheOrb_Revenge", function( ent, dmg )
     if not ent.IsOrb then return end
     ---@cast ent TheOrb
+    if not ent:GetTakesRevenge() then return end
 
     local inflictor = dmg:GetInflictor()
     if IsValid( inflictor ) then

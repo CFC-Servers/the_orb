@@ -20,7 +20,7 @@ local math_asin = math.asin
 local math_Clamp = math.Clamp
 local math_AngleDifference = math.AngleDifference
 
-local stillnessDelay = 3
+local stillnessDelay = 6
 local maxPullAngle = 70
 local restAngle = 0.05
 local closeStartTimeScale = 1.5
@@ -28,10 +28,10 @@ local immunityDuration = 8
 local landingScatter = 0.45
 local landingZoneRadii = 3.5
 local landingSlowestFactor = 0.03
-local startPullRate = 0.03
-local pullRamp = 0.006
+local startPullRate = 0.0225
+local pullRamp = 0.0045
 local pullRampExponent = 4
-local maxPullRate = 45
+local maxPullRate = 34
 
 local minEffectArc = 10
 local effectHandoffProgress = 0.2
@@ -102,7 +102,9 @@ local function isOnScreen( orb )
 end
 
 local function canPullFrom( ply, eyePos, orb )
-    local reach = gaze.magnetismDistance:GetFloat()
+    if not orb:GetPullsViews() then return false end
+
+    local reach = orb:GetPullDistance()
     local isInReach = eyePos:DistToSqr( orb:GetPos() ) <= reach * reach
 
     return isInReach and isOnScreen( orb ) and hasLineOfSight( ply, eyePos, orb )
@@ -141,15 +143,23 @@ local function hasLookedOrWalked( cmd )
     return mouseMoved or isWalking
 end
 
-local function orbPullingView( cmd, ply, eyePos, viewAngles )
-    if hasLookedOrWalked( cmd ) then lastLookedOrWalkedAt = RealTime() end
+local function noteInput( cmd, ply )
+    local hasInput = hasLookedOrWalked( cmd )
+    local hasBrokenPull = hasInput and pullStartedAt ~= nil
 
-    local stillFor = RealTime() - lastLookedOrWalkedAt
-    if stillFor < stillnessDelay then return end
+    if hasBrokenPull then gazeBrokenAt = RealTime() end
+    if hasInput or not ply:Alive() then lastLookedOrWalkedAt = RealTime() end
+end
+
+local function orbPullingView( cmd, ply, eyePos, viewAngles )
+    noteInput( cmd, ply )
+
     if not ply:Alive() then return end
 
-    local sinceGazeBroken = RealTime() - gazeBrokenAt
-    if sinceGazeBroken < immunityDuration then return end
+    local immuneUntil = gazeBrokenAt + immunityDuration
+    local stillSince = math_max( lastLookedOrWalkedAt, immuneUntil )
+    local stillFor = RealTime() - stillSince
+    if stillFor < stillnessDelay then return end
 
     return nearestVisibleOrb( ply, eyePos, viewAngles:Forward() )
 end
@@ -171,11 +181,16 @@ local function approachTowardOrb( orbAngularRadius, angleFromOrb )
     return 1 - remaining
 end
 
+local wasGazing = false
+
 local function noteGazeState( ply )
     local isGazing = gaze.progress( ply ) > 0
+    local hasGazeEnded = wasGazing and not isGazing
 
     if not isGazing then strengthAtGazeStart = effectStrength end
-    if isGazing and gaze.isDecaying( ply ) then gazeBrokenAt = RealTime() end
+    if hasGazeEnded then gazeBrokenAt = RealTime() end
+
+    wasGazing = isGazing
 end
 
 local function pullViewTowardOrb( cmd )

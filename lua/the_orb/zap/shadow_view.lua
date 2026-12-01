@@ -58,5 +58,6 @@ function fx.watchOwnShadow( orb, ply )
     expiresAt = CurTime() + timeout
     hasDied = false
 
-    hook.Add( "CalcView", "TheOrb_ShadowView", viewOwnShadow )
+    -- ULib runs hooks with this priority before other addons' camera hooks
+    hook.Add( "CalcView", "TheOrb_ShadowView", viewOwnShadow, HOOK_HIGH )
 end

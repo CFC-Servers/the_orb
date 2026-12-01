@@ -12,11 +12,6 @@ gaze.lockProgress = 0.7
 gaze.intensifyProgress = 0.88
 gaze.screamSound = "ambient/levels/citadel/citadel_ambient_scream_loop1.wav"
 
-gaze.magnetismDistance = CreateConVar(
-    "the_orb_magnetism_distance", "3000", { FCVAR_REPLICATED, FCVAR_ARCHIVE },
-    "How close a player must be to an orb, in units, before it pulls their view toward it", 0
-)
-
 ---@param ply Player
 ---@return number progress from 0 to 1
 function gaze.progress( ply )

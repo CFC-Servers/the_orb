@@ -66,6 +66,12 @@ function ENT:SpawnFunction( ply, tr, className )
     return ent
 end
 
+function ENT:CanEditVariables( ply )
+    local owner = self.CPPIGetOwner and self:CPPIGetOwner() or self:GetOwner()
+
+    return ply == owner or ply:IsAdmin()
+end
+
 function ENT:CanZap( e )
     if not IsValid( e ) then return false end
     if e == self then return false end
@@ -83,6 +89,13 @@ function ENT:CanZap( e )
     end
 
     if e:MapCreationID() ~= -1 then return false end
+
+    local isNPC = e:IsNPC() or e:IsNextBot()
+    local isProp = not e:IsPlayer() and not isNPC and not e.IsOrb
+
+    if e:IsPlayer() and not self:GetZapsPlayers() then return false end
+    if isNPC and not self:GetZapsNPCs() then return false end
+    if isProp and not self:GetZapsProps() then return false end
 
     if e:IsWeapon() then
         return not IsValid( e:GetOwner() )

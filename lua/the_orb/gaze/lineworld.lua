@@ -19,6 +19,7 @@ local render_WorldMaterialOverride = render.WorldMaterialOverride
 local render_BrushMaterialOverride = render.BrushMaterialOverride
 local render_ModelMaterialOverride = render.ModelMaterialOverride
 
+local textureScale = 0.5
 local skyRed = 60
 local brightLightingMode = 2
 local normalLightingMode = 0
@@ -29,11 +30,16 @@ local modelMat = Material( "models/shadertest/shader4" )
 local vecZero = Vector( 0, 0, 0 )
 local textureView = { drawviewmodel = false, drawhud = false }
 local isDrawing = false
+local isDrawingTexture = false
 local texture
 
 local function createTexture()
-    local width = ScrW()
-    local height = ScrH()
+    local width = math.floor( ScrW() * textureScale )
+    local height = math.floor( ScrH() * textureScale )
+
+    textureView.w = width
+    textureView.h = height
+    textureView.aspect = ScrW() / ScrH()
 
     return GetRenderTargetEx(
         "the_orb_lineworld_" .. width .. "x" .. height, width, height,
@@ -52,6 +58,11 @@ end )
 ---@return boolean
 function lineWorld.isDrawing()
     return isDrawing
+end
+
+---@return boolean
+function lineWorld.isDrawingTexture()
+    return isDrawingTexture
 end
 
 ---@param view ViewData
@@ -81,7 +92,11 @@ function lineWorld.renderToTexture()
 
     render_PushRenderTarget( texture )
     render_Clear( 0, 0, 0, 255, true, true )
+
+    isDrawingTexture = true
     lineWorld.render( textureView )
+    isDrawingTexture = false
+
     render_PopRenderTarget()
 
     return texture
@@ -109,7 +124,7 @@ end
 ---@param ply Player
 ---@return boolean? isHidden
 function lineWorld.hidesPlayer( ply )
-    if isDrawing and ply == LocalPlayer() then return true end
+    if ply == LocalPlayer() then return true end
 end
 
 function lineWorld.clearSky()
