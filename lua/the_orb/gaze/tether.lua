@@ -89,11 +89,14 @@ local flatMat = Material( "models/debug/debugwhite" )
 local linesMat = Material( "models/XQM/LightLinesRed_tool" )
 local emberMat = orbDraw.createPaintMaterial( "TheOrb_TetherEmber" )
 
+local pacDrawTypes = { "opaque", "translucent" }
 local strands = {}
 local flakes = {}
 
 local worldUp = Vector( 0, 0, 1 )
 local tint = Vector()
+local noLight = Vector()
+local rimLight = Vector()
 local axis = Vector()
 local rimAngles = Angle()
 
@@ -174,6 +177,36 @@ local function headPosition( ply )
     return pos
 end
 
+local function applyLook( material, blend, flatLight )
+    render_MaterialOverride( material )
+    render.ModelMaterialOverride( material )
+    render_SetBlend( blend )
+    render.SuppressEngineLighting( flatLight ~= nil )
+
+    if flatLight then render_ResetModelLighting( flatLight.x, flatLight.y, flatLight.z ) end
+end
+
+local function drawPacOutfit( ply, material, blend, flatLight )
+    pac.drawing_motionblur_alpha = blend
+
+    for _, drawType in ipairs( pacDrawTypes ) do
+        applyLook( material, blend, flatLight )
+        pac.RenderOverride( ply, drawType )
+    end
+
+    pac.drawing_motionblur_alpha = false
+end
+
+---@param flatLight Vector? one flat light colour for the whole body, or nil for the map's lighting
+local function drawBody( ply, material, blend, flatLight )
+    applyLook( material, blend, flatLight )
+    ply:DrawModel()
+    render.ModelMaterialOverride()
+
+    local hasPacOutfit = ply.pac_is_drawing and gaze.drawsPacOutfits:GetBool()
+    if hasPacOutfit then drawPacOutfit( ply, material, blend, flatLight ) end
+end
+
 local function drawSilhouette( ply )
     local darkness = victimDarkest * conversion ^ victimDarkenPower * arrival
 
@@ -181,30 +214,24 @@ local function drawSilhouette( ply )
     render.SetStencilCompareFunction( STENCIL_ALWAYS )
     render.SetStencilPassOperation( STENCIL_REPLACE )
 
-    render_ResetModelLighting( 0, 0, 0 )
-    render_SetBlend( math_max( darkness, faintestMark ) )
-    ply:DrawModel()
+    drawBody( ply, flatMat, math_max( darkness, faintestMark ), noLight )
 
     render.SetStencilPassOperation( STENCIL_KEEP )
-end
-
-local function drawShiftedModel( ply, shift )
-    rimAngles:Set( EyeAngles() )
-    rimAngles.p = rimAngles.p + shift
-    rimAngles.y = rimAngles.y + shift
-
-    cam_Start3D( EyePos(), rimAngles )
-    ply:DrawModel()
-    cam_End3D()
 end
 
 local function drawRim( ply )
     render.SetStencilCompareFunction( STENCIL_NOTEQUAL )
 
-    render_ResetModelLighting( tint.x * rimBrightness, tint.y * rimBrightness, tint.z * rimBrightness )
-    render_SetBlend( conversion * arrival )
+    rimLight:Set( tint )
+    rimLight:Mul( rimBrightness )
 
-    drawShiftedModel( ply, rimShift )
+    rimAngles:Set( EyeAngles() )
+    rimAngles.p = rimAngles.p + rimShift
+    rimAngles.y = rimAngles.y + rimShift
+
+    cam_Start3D( EyePos(), rimAngles )
+    drawBody( ply, flatMat, conversion * arrival, rimLight )
+    cam_End3D()
 end
 
 local function drawClimbingLines( ply, headZ, feetZ )
@@ -212,9 +239,7 @@ local function drawClimbingLines( ply, headZ, feetZ )
     local wasClipping = render.EnableClipping( true )
 
     render.PushCustomClipPlane( worldUp, clipHeight )
-    render_MaterialOverride( linesMat )
-    render_SetBlend( Lerp( conversion, linesFaintest, 1 ) * arrival )
-    ply:DrawModel()
+    drawBody( ply, linesMat, Lerp( conversion, linesFaintest, 1 ) * arrival )
 
     render.PopCustomClipPlane()
     render.EnableClipping( wasClipping )
@@ -225,16 +250,15 @@ local function drawVictim( ply, headZ, feetZ )
 
     orbDraw.startStencil()
     render.SuppressEngineLighting( true )
-    render_MaterialOverride( flatMat )
 
     drawSilhouette( ply )
     drawRim( ply )
 
-    render.SuppressEngineLighting( false )
     render.SetStencilEnable( false )
 
     drawClimbingLines( ply, headZ, feetZ )
 
+    render.SuppressEngineLighting( false )
     render_MaterialOverride()
     render_SetBlend( blend )
 end
