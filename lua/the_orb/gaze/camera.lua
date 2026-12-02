@@ -119,7 +119,8 @@ function camera.calcView( ply, pos, angles, fov )
     if progress < 1 then gazeEyePos:Set( pos ) end
 
     local isLookingAtOrb = IsValid( orb ) and ply:GetEyeTrace().Entity == orb
-    local smallestFov = isLookingAtOrb and fovFittingOrb( orb, pos ) or fov
+    local isZooming = isLookingAtOrb and not gaze.isDecaying( ply )
+    local smallestFov = isZooming and fovFittingOrb( orb, pos ) or fov
     local narrowedFov = fov * ( 1 - progress )
     local viewFov = math_max( smallestFov, narrowedFov )
 

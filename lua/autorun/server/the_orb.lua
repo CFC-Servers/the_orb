@@ -134,7 +134,7 @@ local function trackGaze( ply )
 
     local isGazingOrb = IsValid( target ) and target.IsOrb and target:GetGazesPlayers()
 
-    if isGazingOrb then
+    if isGazingOrb and not gaze.isDecaying( ply ) then
         trackLookingAtOrb( ply, target )
     else
         trackLookingAway( ply )
@@ -178,7 +178,7 @@ hook.Add( "EntityTakeDamage", "TheOrb_Revenge", function( ent, dmg )
     if not ent:GetTakesRevenge() then return end
 
     local inflictor = dmg:GetInflictor()
-    if IsValid( inflictor ) then ent:Zap( inflictor ) end
+    if ent:CanDestroy( inflictor ) then ent:Zap( inflictor ) end
 end )
 
 hook.Add( "PlayerSpawn", "TheOrb_PlayerReset", function( ply )

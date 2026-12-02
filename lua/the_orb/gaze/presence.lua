@@ -164,7 +164,11 @@ end
 
 local function crackOpennessAt( progress )
     local opensAt = gaze.intensifyProgress
-    if progress <= opensAt then return end
+
+    if progress <= opensAt then
+        anchorAngle = nil
+        return
+    end
 
     local openingSpan = crackOpeningDuration / gaze.riseDuration
     local opened = math_min( ( progress - opensAt ) / openingSpan, 1 )
@@ -295,6 +299,8 @@ end
 ---@param orb TheOrb
 ---@param progress number 0 for an orb the viewer is not gazing at
 function presence.draw( orb, progress )
+    if orb:IsDormant() then return end
+
     local orbPos = orb:WorldSpaceCenter()
     local radius = orb:GetBallRadius()
 

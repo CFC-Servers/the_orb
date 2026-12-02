@@ -9,16 +9,18 @@ local math_sin = math.sin
 
 local mesh_Color = mesh.Color
 local mesh_Position = mesh.Position
+local mesh_TexCoord = mesh.TexCoord
 local mesh_AdvanceVertex = mesh.AdvanceVertex
 
 local wallGap = 12
-local fullAlpha = 255
+local fullShade = 255
 local warpSides = 24
 local warpSolidShare = 0.55
 
 local vertexPos = Vector()
-local warpRight = Vector()
-local warpUp = Vector()
+local warpX, warpY, warpZ = 0, 0, 0
+local warpRightX, warpRightY, warpRightZ = 0, 0, 0
+local warpUpX, warpUpY, warpUpZ = 0, 0, 0
 local warpRimRights = {}
 local warpRimUps = {}
 
@@ -60,18 +62,33 @@ function orbDraw.createWarpMaterial( name, texture )
     } )
 end
 
-local function warpVertex( center, side, share, alpha )
+local function warpVertex( side, share, alpha )
     local right = warpRimRights[side] * share
     local up = warpRimUps[side] * share
 
-    vertexPos:Set( center )
-    vertexPos:Add( warpRight * right )
-    vertexPos:Add( warpUp * up )
+    vertexPos:SetUnpacked(
+        warpX + warpRightX * right + warpUpX * up,
+        warpY + warpRightY * right + warpUpY * up,
+        warpZ + warpRightZ * right + warpUpZ * up
+    )
 
     mesh_Position( vertexPos )
-    mesh.TexCoord( 0, 0.5 + right / 2, 0.5 - up / 2 )
-    mesh_Color( fullAlpha, fullAlpha, fullAlpha, alpha )
+    mesh_TexCoord( 0, 0.5 + right / 2, 0.5 - up / 2 )
+    mesh_Color( fullShade, fullShade, fullShade, alpha )
     mesh_AdvanceVertex()
+end
+
+local function placeWarp( pos, size )
+    local viewAngles = EyeAngles()
+    local right = viewAngles:Right()
+    local up = viewAngles:Up()
+
+    right:Mul( size / 2 )
+    up:Mul( size / 2 )
+
+    warpX, warpY, warpZ = pos:Unpack()
+    warpRightX, warpRightY, warpRightZ = right:Unpack()
+    warpUpX, warpUpY, warpUpZ = up:Unpack()
 end
 
 ---@param material IMaterial made by createWarpMaterial
@@ -81,12 +98,7 @@ end
 function orbDraw.drawWarp( material, pos, size, amount )
     if amount <= 0 then return end
 
-    local viewAngles = EyeAngles()
-
-    warpRight:Set( viewAngles:Right() )
-    warpRight:Mul( size / 2 )
-    warpUp:Set( viewAngles:Up() )
-    warpUp:Mul( size / 2 )
+    placeWarp( pos, size )
 
     material:SetFloat( "$refractamount", amount )
     render.SetMaterial( material )
@@ -94,17 +106,17 @@ function orbDraw.drawWarp( material, pos, size, amount )
     mesh.Begin( MATERIAL_TRIANGLES, warpSides * 3 )
 
     for side = 1, warpSides do
-        warpVertex( pos, side, 0, fullAlpha )
-        warpVertex( pos, side, warpSolidShare, fullAlpha )
-        warpVertex( pos, side + 1, warpSolidShare, fullAlpha )
+        warpVertex( side, 0, fullShade )
+        warpVertex( side, warpSolidShare, fullShade )
+        warpVertex( side + 1, warpSolidShare, fullShade )
 
-        warpVertex( pos, side, warpSolidShare, fullAlpha )
-        warpVertex( pos, side, 1, 0 )
-        warpVertex( pos, side + 1, 1, 0 )
+        warpVertex( side, warpSolidShare, fullShade )
+        warpVertex( side, 1, 0 )
+        warpVertex( side + 1, 1, 0 )
 
-        warpVertex( pos, side, warpSolidShare, fullAlpha )
-        warpVertex( pos, side + 1, 1, 0 )
-        warpVertex( pos, side + 1, warpSolidShare, fullAlpha )
+        warpVertex( side, warpSolidShare, fullShade )
+        warpVertex( side + 1, 1, 0 )
+        warpVertex( side + 1, warpSolidShare, fullShade )
     end
 
     mesh.End()

@@ -95,23 +95,30 @@ function ENT:ZapsKindOf( ent )
     return self:GetZapsProps()
 end
 
-function ENT:CanZap( ent )
+function ENT:CanDestroy( ent )
     if not IsValid( ent ) then return false end
     if ent == self then return false end
     if ent.ZapImmune then return false end
+    if ent:IsPlayer() and not ent:Alive() then return false end
+    if ent:MapCreationID() ~= -1 then return false end
+
+    local class = ent:GetClass()
+    if rawget( self.ZapClassBlacklist, class ) then return false end
+
+    return not hasBlacklistedPrefix( class, self.ZapClassPrefixBlacklist )
+end
+
+function ENT:CanZap( ent )
+    if not self:CanDestroy( ent ) then return false end
 
     local orbOwner = self:GetOrbOwner()
     if ent == orbOwner then return false end
     if ent.CPPIGetOwner and ent:CPPIGetOwner() == orbOwner then return false end
 
-    local class = ent:GetClass()
-    if rawget( self.ZapClassBlacklist, class ) then return false end
-    if ent:MapCreationID() ~= -1 then return false end
     if not self:ZapsKindOf( ent ) then return false end
-
     if ent:IsWeapon() then return not IsValid( ent:GetOwner() ) end
 
-    return not hasBlacklistedPrefix( class, self.ZapClassPrefixBlacklist )
+    return true
 end
 
 function ENT:BroadcastZap( target, isDrain )
@@ -128,9 +135,10 @@ end
 function ENT:HandlePlayerZap( ply, isDrain )
     local plyPos = ply:GetPos()
     local owner = self:GetOrbOwner()
+    local attacker = IsValid( owner ) and owner or self
 
     local dmg = DamageInfo()
-    dmg:SetAttacker( owner )
+    dmg:SetAttacker( attacker )
     dmg:SetInflictor( self )
     dmg:SetDamageType( DMG_SHOCK + DMG_ENERGYBEAM )
     dmg:SetDamage( self.KillDamage )
@@ -144,8 +152,8 @@ function ENT:HandlePlayerZap( ply, isDrain )
         ply:SpectateEntity( self )
     end
 
-    hook.Run( "DoPlayerDeath", ply, owner, dmg )
-    hook.Run( "PlayerDeath", ply, self, owner )
+    hook.Run( "DoPlayerDeath", ply, attacker, dmg )
+    hook.Run( "PlayerDeath", ply, self, attacker )
 end
 
 local function freezeInPlace( target )
@@ -166,6 +174,9 @@ local function destroyTarget( orb, target, isDrain )
     end
 
     target:UnLock()
+
+    local isStillCondemned = target.GotZapped and target:Alive()
+    if not isStillCondemned then return end
 
     if IsValid( orb ) then
         orb:HandlePlayerZap( target, isDrain )

@@ -93,7 +93,6 @@ local ember = {
     flickerSize = 0.12,
     flickerFastRate = 31,
     flickerSlowRate = 7.3,
-    flareDuration = 0.2,
 }
 
 local edgeStrength = 0.02
@@ -109,8 +108,7 @@ local isEdgePainted = false
 local emberRed, emberGreen, emberBlue = 255, 0, 0
 local burnShown = pacing.dormantBurn
 local edgeShown = edgeDormant
-local hasCollapsed = false
-local collapsedAt = 0
+local wasCollapsing = false
 local lastProgress = 0
 
 local function openPlane( orb, viewHalfHeight )
@@ -204,10 +202,8 @@ local function emberBrightness()
     local flicker = orbDraw.flicker( now, ember.flickerFastRate, ember.flickerSlowRate, 0 )
     local heatedUp = math.Clamp( ( lastProgress - burnStartProgress ) / ember.heatUpSpan, 0, 1 )
     local heat = Lerp( heatedUp ^ ember.heatUpPower, ember.coldest, 1 )
-    local resting = ( ember.restBrightness + ember.flickerSize * flicker ) * heat
-    local flare = orbDraw.pulse( now - collapsedAt, 0, ember.flareDuration )
 
-    return Lerp( flare, resting, 1 )
+    return ( ember.restBrightness + ember.flickerSize * flicker ) * heat
 end
 
 local function shadeLayer( layer )
@@ -238,8 +234,6 @@ end
 local function startCollapse()
     local ply = LocalPlayer()
     local crackSound = collapse.sounds[math_random( #collapse.sounds )]
-
-    collapsedAt = CurTime()
 
     ply:EmitSound( crackSound, collapse.soundLevel, collapse.crackPitch )
     ply:EmitSound( collapse.thumpSound, collapse.soundLevel, collapse.thumpPitch )
@@ -278,9 +272,9 @@ function rift.update( progress )
     local isReceding = progress < lastProgress
     local isRushing = isReceding or isCollapsing
 
-    if isCollapsing and not hasCollapsed then startCollapse() end
+    if isCollapsing and not wasCollapsing then startCollapse() end
 
-    hasCollapsed = isCollapsing
+    wasCollapsing = isCollapsing
     lastProgress = progress
 
     local speed = isRushing and pacing.rushSpeed or pacing.creepSpeed
@@ -336,7 +330,7 @@ function rift.close()
     isEdgePainted = false
     burnShown = pacing.dormantBurn
     edgeShown = edgeDormant
-    hasCollapsed = false
+    wasCollapsing = false
     lastProgress = 0
 end
 
