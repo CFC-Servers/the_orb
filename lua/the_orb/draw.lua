@@ -12,9 +12,23 @@ local mesh_Position = mesh.Position
 local mesh_AdvanceVertex = mesh.AdvanceVertex
 
 local wallGap = 12
+local fullAlpha = 255
+local warpSides = 24
+local warpSolidShare = 0.55
 
-local white = Color( 255, 255, 255 )
 local vertexPos = Vector()
+local warpRight = Vector()
+local warpUp = Vector()
+local warpRimRights = {}
+local warpRimUps = {}
+
+for side = 1, warpSides + 1 do
+    local angle = side / warpSides * math.pi * 2
+
+    warpRimRights[side] = math.cos( angle )
+    warpRimUps[side] = math.sin( angle )
+end
+
 local wallTrace = { mask = MASK_SOLID_BRUSHONLY, output = {} }
 
 ---@param name string
@@ -46,6 +60,20 @@ function orbDraw.createWarpMaterial( name, texture )
     } )
 end
 
+local function warpVertex( center, side, share, alpha )
+    local right = warpRimRights[side] * share
+    local up = warpRimUps[side] * share
+
+    vertexPos:Set( center )
+    vertexPos:Add( warpRight * right )
+    vertexPos:Add( warpUp * up )
+
+    mesh_Position( vertexPos )
+    mesh.TexCoord( 0, 0.5 + right / 2, 0.5 - up / 2 )
+    mesh_Color( fullAlpha, fullAlpha, fullAlpha, alpha )
+    mesh_AdvanceVertex()
+end
+
 ---@param material IMaterial made by createWarpMaterial
 ---@param pos Vector
 ---@param size number
@@ -53,9 +81,33 @@ end
 function orbDraw.drawWarp( material, pos, size, amount )
     if amount <= 0 then return end
 
+    local viewAngles = EyeAngles()
+
+    warpRight:Set( viewAngles:Right() )
+    warpRight:Mul( size / 2 )
+    warpUp:Set( viewAngles:Up() )
+    warpUp:Mul( size / 2 )
+
     material:SetFloat( "$refractamount", amount )
     render.SetMaterial( material )
-    render.DrawSprite( pos, size, size, white )
+
+    mesh.Begin( MATERIAL_TRIANGLES, warpSides * 3 )
+
+    for side = 1, warpSides do
+        warpVertex( pos, side, 0, fullAlpha )
+        warpVertex( pos, side, warpSolidShare, fullAlpha )
+        warpVertex( pos, side + 1, warpSolidShare, fullAlpha )
+
+        warpVertex( pos, side, warpSolidShare, fullAlpha )
+        warpVertex( pos, side, 1, 0 )
+        warpVertex( pos, side + 1, 1, 0 )
+
+        warpVertex( pos, side, warpSolidShare, fullAlpha )
+        warpVertex( pos, side + 1, 1, 0 )
+        warpVertex( pos, side + 1, warpSolidShare, fullAlpha )
+    end
+
+    mesh.End()
 end
 
 function orbDraw.startStencil()

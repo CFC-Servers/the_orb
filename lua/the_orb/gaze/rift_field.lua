@@ -25,8 +25,8 @@ local fullShade = 255
 local edgeRoots = {
     count = 10,
     delayJitter = 0.012,
-    depth = 0.16,
-    attractorCount = 260,
+    depth = 0.7,
+    attractorCount = 320,
     killDistance = 0.07,
     influenceRadius = 0.22,
 }
@@ -53,22 +53,36 @@ local growth = {
     maxRounds = 450,
     shortestForkPause = 0.002,
     longestForkPause = 0.008,
-    hesitationChance = 0.06,
-    shortestHesitation = 0.001,
-    longestHesitation = 0.003,
+    hesitationChance = 0.035,
+    shortestHesitation = 0.003,
+    longestHesitation = 0.006,
     delayPerLength = 0.026,
     widthSlope = 3,
-    capSides = 6,
+    capSides = 16,
 }
 
 local splinters = {
-    chance = 0.03,
+    chance = 0.01,
     minAngle = math.rad( 30 ),
     maxAngle = math.rad( 150 ),
     minReach = 4,
     maxReach = 8,
     tipMinReach = 3,
     tipMaxReach = 5,
+    thornDrop = 0.08,
+    thornTipShare = 0.3,
+}
+
+local probes = {
+    fewest = 2,
+    most = 3,
+    fewestSteps = 3,
+    mostSteps = 6,
+    stepLength = 0.012,
+    spread = math.rad( 70 ),
+    curl = math.rad( 14 ),
+    kink = math.rad( 10 ),
+    capSides = 6,
 }
 
 local border = {
@@ -231,8 +245,51 @@ local function addSplinter( x, y, peak, angle, reach )
     addRidge( x, y, peak, tipX, tipY, 0 )
 end
 
+local function addThorn( x, y, peak, angle, reach )
+    local drop = math_min( splinters.thornDrop, peak )
+    local length = drop / fieldScale * reach
+    local tipLength = length * ( 1 + splinters.thornTipShare )
+    local aimX = math_cos( angle )
+    local aimY = math_sin( angle )
+    local midX = x + aimX * length
+    local midY = y + aimY * length
+
+    addRidge( x, y, peak, midX, midY, peak - drop )
+    addRidge( midX, midY, peak - drop, x + aimX * tipLength, y + aimY * tipLength, 0 )
+end
+
 local function randomSide()
     return math_random( 2 ) == 1 and -1 or 1
+end
+
+local function addProbe( x, y, peak, heading, hesitation )
+    local stepCount = math_random( probes.fewestSteps, probes.mostSteps )
+    local peakDropPerStep = hesitation * fieldScale / stepCount
+    local curl = math_Rand( -probes.curl, probes.curl )
+
+    for _ = 1, stepCount do
+        local nextPeak = peak - peakDropPerStep
+        if nextPeak <= 0 then return end
+
+        local nextX = x + math_cos( heading ) * probes.stepLength
+        local nextY = y + math_sin( heading ) * probes.stepLength
+
+        addRidge( x, y, peak, nextX, nextY, nextPeak )
+        addCone( nextX, nextY, nextPeak, nextPeak / ( fieldScale * growth.widthSlope ), probes.capSides )
+
+        x, y, peak = nextX, nextY, nextPeak
+        heading = heading + curl + math_Rand( -probes.kink, probes.kink )
+    end
+
+    addSplinter( x, y, peak, heading, splinters.tipMinReach )
+end
+
+local function addProbes( x, y, peak, branchHeading, hesitation )
+    for _ = 1, math_random( probes.fewest, probes.most ) do
+        local heading = branchHeading + math_Rand( -probes.spread, probes.spread )
+
+        addProbe( x, y, peak, heading, hesitation )
+    end
 end
 
 ---@class TheOrbRift.Tree nodes are stored parents first
@@ -244,6 +301,7 @@ end
 ---@field lastChild number[]
 ---@field pathLength number[] distance along the branches from the root
 ---@field pause number[] burn spent waiting at forks and hesitations on the way from the root
+---@field hesitation number[] burn a tip waits before reaching this node while it probes other directions
 ---@field rootDelay number[]
 ---@field heading number[]
 ---@field wavePhase number[]
@@ -267,6 +325,7 @@ local function newTree()
         lastChild = {},
         pathLength = {},
         pause = {},
+        hesitation = {},
         rootDelay = {},
         heading = {},
         wavePhase = {},
@@ -339,6 +398,7 @@ local function pauseSideBranches( tree )
         local hesitates = math_random() < growth.hesitationChance
         local hesitation = hesitates and math_Rand( growth.shortestHesitation, growth.longestHesitation ) or 0
 
+        tree.hesitation[node] = hesitation
         tree.pause[node] = pauseBefore + ( continuesParent and 0 or forkPause ) + hesitation
     end
 end
@@ -493,11 +553,14 @@ local function addJoint( tree, node, from, peak )
         return
     end
 
+    local hesitation = tree.hesitation[node]
+    if hesitation > 0 then addProbes( fromX, fromY, peakAt( tree, from ), heading, hesitation ) end
+
     if math_random() > splinters.chance then return end
 
     local angle = heading + randomSide() * math_Rand( splinters.minAngle, splinters.maxAngle )
 
-    addSplinter( x, y, peak, angle, math_Rand( splinters.minReach, splinters.maxReach ) )
+    addThorn( x, y, peak, angle, math_Rand( splinters.minReach, splinters.maxReach ) )
 end
 
 local function addTree( tree )

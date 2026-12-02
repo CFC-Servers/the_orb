@@ -42,8 +42,8 @@ local alphaTestReference = field.alphaTestReference
 local burnStartProgress = 0.08
 local collapseProgress = gaze.lockProgress
 
-local emberWidth = 0.00375
-local charWidth = 0.0075
+local emberWidth = 0.0075
+local charWidth = 0.00375
 local developWidth = 0.009
 
 local pacing = {
@@ -86,6 +86,9 @@ local burnLayers = {
 local layerCount = #burnLayers
 
 local ember = {
+    coldest = 0.12,
+    heatUpSpan = 0.5,
+    heatUpPower = 2,
     restBrightness = 0.8,
     flickerSize = 0.12,
     flickerFastRate = 31,
@@ -94,7 +97,7 @@ local ember = {
 }
 
 local edgeStrength = 0.02
-local edgeStartProgress = 0.45
+local edgeStartProgress = 0.18
 local edgeProgressSpan = gaze.lockProgress - edgeStartProgress
 local edgeDormant = -( emberWidth + charWidth )
 
@@ -198,7 +201,9 @@ end
 local function emberBrightness()
     local now = CurTime()
     local flicker = orbDraw.flicker( now, ember.flickerFastRate, ember.flickerSlowRate, 0 )
-    local resting = ember.restBrightness + ember.flickerSize * flicker
+    local heatedUp = math.Clamp( ( lastProgress - burnStartProgress ) / ember.heatUpSpan, 0, 1 )
+    local heat = Lerp( heatedUp ^ ember.heatUpPower, ember.coldest, 1 )
+    local resting = ( ember.restBrightness + ember.flickerSize * flicker ) * heat
     local flare = orbDraw.pulse( now - collapsedAt, 0, ember.flareDuration )
 
     return Lerp( flare, resting, 1 )

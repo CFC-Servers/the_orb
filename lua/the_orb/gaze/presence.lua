@@ -42,7 +42,7 @@ local eclipsePower = 0.5
 local eclipseCover = 1.1
 local eclipseLift = 1
 
-local gloomReach = 60
+local gloomReach = 4000
 local gloomDarkest = 0.55
 local gloomPower = 1.5
 
@@ -246,6 +246,7 @@ end
 
 local function drawGloom()
     local alpha = fullShade * gloomDarkest * frame.strength ^ gloomPower * frame.arrival
+    if alpha <= 0 then return end
 
     drawBlackSquare( 0, gloomReach, alpha )
 end

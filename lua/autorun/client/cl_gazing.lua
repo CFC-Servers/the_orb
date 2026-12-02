@@ -216,6 +216,8 @@ local function drawGazingPlayers( isDrawingDepth, isDrawingSkybox, isDrawing3DSk
         if plyIsGazing then drawGazingPlayer( ply, progress ) end
     end
 
+    tether.drawDepartedStreams()
+
     cam.End3D()
 end
 

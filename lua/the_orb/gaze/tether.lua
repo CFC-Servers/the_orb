@@ -69,6 +69,9 @@ local flakeCount = 90
 local flakeGrowthPower = 1.5
 local flakeSlowestRate = 0.25
 local flakeFastestRate = 0.5
+local longestFlight = 1 / flakeSlowestRate
+local takenProgress = 0.97
+local departureDelay = 0.1
 local flakeEasePower = 3
 local flakeBendPower = 6
 local flakeFadeIn = 0.08
@@ -117,6 +120,18 @@ local searching = 0
 local claim = 0
 local taking = 0
 local dashFade = 0
+
+---@type number? when the victim died, while their last pieces are still in flight
+local departedAt
+
+---@class TheOrbGaze.DepartedStream
+---@field orb TheOrb
+---@field head Vector
+---@field seenAt number
+---@field wasTaken boolean the gaze was nearly complete when the victim was last drawn
+
+---@type table<Player, TheOrbGaze.DepartedStream>
+local streams = {}
 
 local sideX, sideY, sideZ = 0, 0, 0
 local riseX, riseY, riseZ = 0, 0, 0
@@ -367,6 +382,14 @@ local function drawStrands( head, orbPos, spread, shown )
     mesh_End()
 end
 
+local function flakeAge( flake )
+    if not departedAt then return ( now * flake.rate + flake.phase ) % 1 end
+
+    local ageAtDeparture = ( departedAt * flake.rate + flake.phase ) % 1
+
+    return math_min( ageAtDeparture + ( now - departedAt ) * flake.rate, 1 )
+end
+
 local function drawFlake( flake, fade, eyeX, eyeY, eyeZ )
     local pathX = lineEndX - lineStartX
     local pathY = lineEndY - lineStartY
@@ -374,7 +397,7 @@ local function drawFlake( flake, fade, eyeX, eyeY, eyeZ )
     local pathLength = math_sqrt( pathX * pathX + pathY * pathY + pathZ * pathZ )
     local aimX, aimY, aimZ = pathX / pathLength, pathY / pathLength, pathZ / pathLength
 
-    local age = ( now * flake.rate + flake.phase ) % 1
+    local age = flakeAge( flake )
     local along = age ^ flakeEasePower
     local speed = flakeEasePower * age ^ ( flakeEasePower - 1 ) * flake.rate * pathLength
     local length = math_min( flake.length + speed * flakeStretchPerSpeed, flakeLongestStreak )
@@ -395,7 +418,8 @@ local function drawFlake( flake, fade, eyeX, eyeY, eyeZ )
     local waist = length * flake.waist
     local waistX, waistY, waistZ = tipX - aimX * waist, tipY - aimY * waist, tipZ - aimZ * waist
     local narrowHalf = halfWidth * flake.lopsided
-    local alpha = fullShade * fade * math_min( age / flakeFadeIn, 1 )
+    local hasArrived = age >= 1
+    local alpha = hasArrived and 0 or fullShade * fade * math_min( age / flakeFadeIn, 1 )
     local glow = fullShade * flake.heat
 
     local wideX, wideY, wideZ = acrossX * halfWidth, acrossY * halfWidth, acrossZ * halfWidth
@@ -437,6 +461,34 @@ local function drawStream( orb, head )
     drawFlakes( head, orbPos, orb:GetBallRadius(), shownFlakes )
 end
 
+local function rememberStream( ply, orb, head, progress )
+    local stream = streams[ply] or { head = Vector() }
+
+    stream.orb = orb
+    stream.seenAt = now
+    stream.wasTaken = progress >= takenProgress
+    stream.head:Set( head )
+
+    streams[ply] = stream
+end
+
+local function drawLastPieces( stream )
+    local orb = stream.orb
+
+    departedAt = stream.seenAt
+
+    tint:Set( orb:GetEnergyColor() )
+    tint:Div( fullShade )
+    emberMat:SetVector( "$color", tint )
+
+    aimAcrossOrb( orb:GetPos(), stream.head )
+
+    render_SetMaterial( emberMat )
+    drawFlakes( stream.head, orb:GetPos(), orb:GetBallRadius(), flakeCount )
+
+    departedAt = nil
+end
+
 ---@param orb TheOrb
 ---@param ply Player the gazing player, as seen by someone else
 ---@param progress number
@@ -447,7 +499,24 @@ function tether.draw( orb, ply, progress )
     local head = headPosition( ply )
 
     startFrame( orb, progress )
+    rememberStream( ply, orb, head, progress )
 
     drawVictim( ply, head.z, feet.z )
     drawStream( orb, head )
+end
+
+function tether.drawDepartedStreams()
+    now = CurTime()
+
+    for ply, stream in pairs( streams ) do
+        local sinceSeen = now - stream.seenAt
+        local isStillGazing = sinceSeen < departureDelay
+        local isFinished = sinceSeen > longestFlight or not IsValid( stream.orb )
+
+        if isFinished or not ( isStillGazing or stream.wasTaken ) then
+            streams[ply] = nil
+        elseif not isStillGazing then
+            drawLastPieces( stream )
+        end
+    end
 end
