@@ -170,11 +170,16 @@ end
 ---@param zap TheOrbZap.Zap
 ---@param now number
 ---@param age number seconds since the strike
-function fx.drawObliteration( zap, now, age )
-    if age >= obliterationDuration then
-        if not zap.closed then finishObliteration( zap, now ) end
-        return
-    end
+function fx.updateObliteration( zap, now, age )
+    if zap.closed or age < obliterationDuration then return end
+
+    finishObliteration( zap, now )
+end
+
+---@param zap TheOrbZap.Zap
+---@param age number seconds since the strike
+function fx.drawObliteration( zap, age )
+    if age >= obliterationDuration then return end
 
     local ghost = zap.ghost
     if not ghost then return end
@@ -242,6 +247,25 @@ local function endSootPass()
     render.SetStencilEnable( false )
 end
 
+local function fadedFraction( entry, now )
+    local age = now - entry.created
+    local fading = ( age - shadowHoldDuration ) / shadowFadeDuration
+
+    return math.Clamp( fading, 0, 1 )
+end
+
+---@param now number
+function fx.removeFadedShadows( now )
+    for index = #shadows, 1, -1 do
+        local entry = shadows[index]
+
+        if fadedFraction( entry, now ) >= 1 then
+            fx.removeGhost( entry.ghost )
+            table_remove( shadows, index )
+        end
+    end
+end
+
 ---@param now number
 function fx.drawShadows( now )
     if #shadows == 0 then return end
@@ -251,17 +275,8 @@ function fx.drawShadows( now )
 
     startSootPass()
 
-    for index = #shadows, 1, -1 do
-        local entry = shadows[index]
-        local age = now - entry.created
-        local fading = ( age - shadowHoldDuration ) / shadowFadeDuration
-
-        if fading >= 1 then
-            fx.removeGhost( entry.ghost )
-            table_remove( shadows, index )
-        else
-            drawSootShadow( entry, eyePos, 1 - math_max( 0, fading ) )
-        end
+    for _, entry in ipairs( shadows ) do
+        drawSootShadow( entry, eyePos, 1 - fadedFraction( entry, now ) )
     end
 
     endSootPass()

@@ -47,6 +47,8 @@ ENT.ZapClassBlacklist = {
     keyframe_rope = true
 }
 
+ENT.ZapClassPrefixBlacklist = { "env_", "func_", "shadow_", "info_", "point_", "path_", "scene_", "logic_" }
+
 function ENT:SpawnFunction( ply, tr, className )
     if not tr.Hit then return end
 
@@ -66,51 +68,50 @@ function ENT:SpawnFunction( ply, tr, className )
     return ent
 end
 
-function ENT:CanEditVariables( ply )
-    local owner = self.CPPIGetOwner and self:CPPIGetOwner() or self:GetOwner()
+---@return Entity owner the prop protection owner when there is one
+function ENT:GetOrbOwner()
+    local protectionOwner = self.CPPIGetOwner and self:CPPIGetOwner()
 
-    return ply == owner or ply:IsAdmin()
+    return protectionOwner or self:GetOwner()
 end
 
-function ENT:CanZap( e )
-    if not IsValid( e ) then return false end
-    if e == self then return false end
-    if e.ZapImmune then return false end
+function ENT:CanEditVariables( ply )
+    return ply == self:GetOrbOwner() or ply:IsAdmin()
+end
 
-    local orbOwner = self.CPPIGetOwner and self:CPPIGetOwner() or self:GetOwner()
-    if e == orbOwner then return false end
-    if e.CPPIGetOwner and e:CPPIGetOwner() == orbOwner then
-        return false
+local function hasBlacklistedPrefix( class, prefixes )
+    for _, prefix in ipairs( prefixes ) do
+        if StartsWith( class, prefix ) then return true end
     end
 
-    local eClass = e:GetClass()
-    if rawget( self.ZapClassBlacklist, eClass ) then
-        return false
-    end
+    return false
+end
 
-    if e:MapCreationID() ~= -1 then return false end
+function ENT:ZapsKindOf( ent )
+    if ent:IsPlayer() then return self:GetZapsPlayers() end
+    if ent:IsNPC() or ent:IsNextBot() then return self:GetZapsNPCs() end
+    if ent.IsOrb then return true end
 
-    local isNPC = e:IsNPC() or e:IsNextBot()
-    local isProp = not e:IsPlayer() and not isNPC and not e.IsOrb
+    return self:GetZapsProps()
+end
 
-    if e:IsPlayer() and not self:GetZapsPlayers() then return false end
-    if isNPC and not self:GetZapsNPCs() then return false end
-    if isProp and not self:GetZapsProps() then return false end
+function ENT:CanZap( ent )
+    if not IsValid( ent ) then return false end
+    if ent == self then return false end
+    if ent.ZapImmune then return false end
 
-    if e:IsWeapon() then
-        return not IsValid( e:GetOwner() )
-    end
+    local orbOwner = self:GetOrbOwner()
+    if ent == orbOwner then return false end
+    if ent.CPPIGetOwner and ent:CPPIGetOwner() == orbOwner then return false end
 
-    if StartsWith( eClass, "env_" ) then return false end
-    if StartsWith( eClass, "func_" ) then return false end
-    if StartsWith( eClass, "shadow_" ) then return false end
-    if StartsWith( eClass, "info_" ) then return false end
-    if StartsWith( eClass, "point_" ) then return false end
-    if StartsWith( eClass, "path_" ) then return false end
-    if StartsWith( eClass, "scene_" ) then return false end
-    if StartsWith( eClass, "logic_" ) then return false end
+    local class = ent:GetClass()
+    if rawget( self.ZapClassBlacklist, class ) then return false end
+    if ent:MapCreationID() ~= -1 then return false end
+    if not self:ZapsKindOf( ent ) then return false end
 
-    return true
+    if ent:IsWeapon() then return not IsValid( ent:GetOwner() ) end
+
+    return not hasBlacklistedPrefix( class, self.ZapClassPrefixBlacklist )
 end
 
 function ENT:BroadcastZap( target, isDrain )
@@ -126,7 +127,7 @@ end
 
 function ENT:HandlePlayerZap( ply, isDrain )
     local plyPos = ply:GetPos()
-    local owner = self.CPPIGetOwner and self:CPPIGetOwner() or self:GetOwner()
+    local owner = self:GetOrbOwner()
 
     local dmg = DamageInfo()
     dmg:SetAttacker( owner )
@@ -147,22 +148,57 @@ function ENT:HandlePlayerZap( ply, isDrain )
     hook.Run( "PlayerDeath", ply, self, owner )
 end
 
-function ENT:Zap( target, isDrain )
-    if not target.IsOrb then
-        if target.GotZapped then return end
-        target.GotZapped = true
-    end
-
+local function freezeInPlace( target )
     local targetPhys = target:GetPhysicsObject()
-    if IsValid( targetPhys ) then
-        targetPhys:EnableMotion( false )
-    end
-
-    if not target.IsOrb then
-        target.ZapBuzzSound = target:StartLoopingSound( self.BuzzSound )
-    end
+    if IsValid( targetPhys ) then targetPhys:EnableMotion( false ) end
 
     if target:IsPlayer() then target:Lock() end
+end
+
+local function destroyTarget( orb, target, isDrain )
+    if not IsValid( target ) then return end
+
+    if target.ZapBuzzSound then target:StopLoopingSound( target.ZapBuzzSound ) end
+
+    if not target:IsPlayer() then
+        target:Remove()
+        return
+    end
+
+    target:UnLock()
+
+    if IsValid( orb ) then
+        orb:HandlePlayerZap( target, isDrain )
+    else
+        target.GotZapped = nil
+    end
+end
+
+function ENT:ShakeGround( pos )
+    util.ScreenShake( pos, self.ShakeAmplitude, self.ShakeFrequency, self.ShakeDuration, self.ShakeRadius )
+end
+
+function ENT:ZapOrb( orb )
+    freezeInPlace( orb )
+    self:ShakeGround( orb:GetPos() )
+
+    timer.Simple( self.BroadcastDelay, function()
+        if not IsValid( self ) then return end
+        if not IsValid( orb ) then return end
+
+        self:BroadcastZap( orb, false )
+    end )
+end
+
+function ENT:Zap( target, isDrain )
+    if target.IsOrb then return self:ZapOrb( target ) end
+    if target.GotZapped then return end
+
+    target.GotZapped = true
+    target.ZapBuzzSound = target:StartLoopingSound( self.BuzzSound )
+
+    freezeInPlace( target )
+    if not isDrain then self:ShakeGround( target:GetPos() ) end
 
     timer.Simple( self.BroadcastDelay, function()
         if not IsValid( self ) then return end
@@ -171,38 +207,8 @@ function ENT:Zap( target, isDrain )
         self:BroadcastZap( target, isDrain )
     end )
 
-    if not isDrain then
-        util.ScreenShake(
-            target:GetPos(),
-            self.ShakeAmplitude,
-            self.ShakeFrequency,
-            self.ShakeDuration,
-            self.ShakeRadius
-        )
-    end
-
-    if target.IsOrb then return end
-
     timer.Simple( self.KillDelay, function()
-        if not IsValid( target ) then return end
-
-        if target.ZapBuzzSound then
-            target:StopLoopingSound( target.ZapBuzzSound )
-        end
-
-        if target:IsPlayer() then
-            target:UnLock()
-
-            if IsValid( self ) then
-                self:HandlePlayerZap( target, isDrain )
-            else
-                target.GotZapped = nil
-            end
-
-            return
-        end
-
-        target:Remove()
+        destroyTarget( self, target, isDrain )
     end )
 end
 
@@ -218,25 +224,15 @@ end
 function ENT:Think()
     local here = self:GetPos()
     local nearby = ents.FindInSphere( here, self:GetRadius() )
-    local nearbyCount = #nearby
+    local targetsLeft = math_random( 1, self.MaxZapsPerCheck )
 
-    local maxZaps = self.MaxZapsPerCheck
-    local zapCount = 0
-    local maxZapsThisTime = math_random( 1, maxZaps )
-
-    for i = 1, nearbyCount do
-        if zapCount >= maxZapsThisTime then
-            break
-        end
-
-        local ent = nearby[i]
+    for _, ent in ipairs( nearby ) do
+        if targetsLeft <= 0 then break end
 
         if not ent.GotZapped and self:CanZap( ent ) then
-            zapCount = zapCount + 1
+            targetsLeft = targetsLeft - 1
 
-            if self:ShouldZapNow( ent, here ) then
-                self:Zap( ent )
-            end
+            if self:ShouldZapNow( ent, here ) then self:Zap( ent ) end
         end
     end
 

@@ -37,8 +37,7 @@ local function sidewaysOffset( direction, displacement )
     return offset
 end
 
-local function displaceClearOfWorld( middle, direction, displacement )
-    local offset = sidewaysOffset( direction, displacement )
+local function displaceClearOfWorld( middle, offset )
     if not hitsWorld( middle, middle + offset ) then return middle + offset end
     if not hitsWorld( middle, middle - offset ) then return middle - offset end
 
@@ -50,7 +49,8 @@ end
 ---@param startPos Vector
 ---@param endPos Vector
 ---@param minLength number segments shorter than this are not split further
-function fx.buildPath( points, startPos, endPos, minLength )
+---@param avoidsWorld boolean? keeps the path out of walls, at the cost of traces
+function fx.buildPath( points, startPos, endPos, minLength, avoidsWorld )
     local length = startPos:Distance( endPos )
 
     if length <= minLength then
@@ -61,10 +61,11 @@ function fx.buildPath( points, startPos, endPos, minLength )
     local middle = ( startPos + endPos ) / 2
     local displacement = math_min( length * displacementRatio, maxDisplacement )
     local direction = ( endPos - startPos ) / length
-    local displaced = displaceClearOfWorld( middle, direction, displacement )
+    local offset = sidewaysOffset( direction, displacement )
+    local displaced = avoidsWorld and displaceClearOfWorld( middle, offset ) or middle + offset
 
-    fx.buildPath( points, startPos, displaced, minLength )
-    fx.buildPath( points, displaced, endPos, minLength )
+    fx.buildPath( points, startPos, displaced, minLength, avoidsWorld )
+    fx.buildPath( points, displaced, endPos, minLength, avoidsWorld )
 end
 
 local function buildBranch( origin, endPos, minLength )
@@ -78,7 +79,7 @@ local function buildBranch( origin, endPos, minLength )
     end
 
     local points = { origin }
-    fx.buildPath( points, origin, tip, minLength )
+    fx.buildPath( points, origin, tip, minLength, true )
 
     return { points = points, widthScale = branchWidthScale }
 end
@@ -94,7 +95,7 @@ function fx.buildBolt( orbPos, startPos, endPos, branchChance )
 
     -- the first segment runs from the orb's centre so the bolt's start is hidden inside the orb
     local trunkPoints = { orbPos, startPos }
-    fx.buildPath( trunkPoints, startPos, endPos, minLength )
+    fx.buildPath( trunkPoints, startPos, endPos, minLength, true )
 
     local branches = {}
 

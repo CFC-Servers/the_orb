@@ -20,7 +20,7 @@ local screenFlashEnabled = CreateClientConVar(
 
 local flashStrength = 0
 local flashStart = 0
-local flashColor = Color( 255, 255, 255 )
+local flashColor
 local leaderDarkness = 0
 
 local darkenModify = {

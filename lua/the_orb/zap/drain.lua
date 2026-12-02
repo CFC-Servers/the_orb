@@ -220,9 +220,13 @@ end
 
 ---@param zap TheOrbZap.Zap
 ---@param age number seconds since the strike
-function fx.drawDrain( zap, age )
+function fx.updateDrain( zap, age )
     if not zap.closed and age >= drainEnd then closeDrain( zap ) end
+end
 
+---@param zap TheOrbZap.Zap
+---@param age number seconds since the strike
+function fx.drawDrain( zap, age )
     local closureFlashSize = zap.targetRadius * closureFlashScale
     local sinceClosure = age - drainEnd
 

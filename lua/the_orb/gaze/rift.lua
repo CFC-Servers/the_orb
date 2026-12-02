@@ -17,7 +17,6 @@ local LocalPlayer = LocalPlayer
 
 local math_max = math.max
 local math_min = math.min
-local math_sin = math.sin
 local math_random = math.random
 
 local mesh_Begin = mesh.Begin
@@ -40,43 +39,39 @@ local surface_SetDrawColor = surface.SetDrawColor
 local fieldScale = field.scale
 local alphaTestReference = field.alphaTestReference
 
-local joltThresholds = { 0.08, 0.2, 0.31, 0.41, 0.5, 0.58, 0.65, gaze.lockProgress }
-local collapseStep = #joltThresholds
+local burnStartProgress = 0.08
+local collapseProgress = gaze.lockProgress
+
+local emberWidth = 0.00375
+local charWidth = 0.0075
+local developWidth = 0.009
 
 local pacing = {
-    power = 2,
-    firstBurn = 0.002,
-    lockBurn = 0.036,
-    joltShare = 0.35,
-    progressSpan = gaze.lockProgress - joltThresholds[1],
-    surgeFrequency = 45,
-    surgeSize = 0.018,
+    reachPower = 1.3,
+    firstBurn = -( emberWidth + charWidth ),
+    reachedBurn = 0.03,
+    swellStartProgress = 0.42,
+    swellPower = 2.2,
     dormantBurn = -0.015,
-    collapsedBurn = 0.3,
-    lurchSpeed = 0.3,
+    collapsedBurn = 0.36,
+    creepSpeed = 0.3,
     rushSpeed = 1,
 }
 
-local jolts = {
+local collapse = {
     sounds = { "physics/concrete/concrete_break2.wav", "physics/concrete/concrete_break3.wav" },
-    collapseSound = "physics/glass/glass_largesheet_break1.wav",
+    shatterSound = "physics/glass/glass_largesheet_break1.wav",
     soundLevel = 75,
-    quietVolume = 0.15,
-    basePitch = 115,
-    pitchDropPerStep = 8,
-    collapsePitch = 55,
-    peakShake = 9.5,
+    crackPitch = 51,
+    shatterPitch = 55,
+    shake = 9.5,
     shakeFrequency = 40,
     shakeDuration = 0.15,
-    faintFlare = 0.3,
 }
 
 local planeHalfHeights = 1.25
 local largestOrbRadius = 0.35
 
-local emberWidth = 0.0025
-local charWidth = 0.005
-local developWidth = 0.006
 local emberLayer = 3
 local firstRevealedLayer = 4
 
@@ -110,9 +105,8 @@ local isEdgePainted = false
 local emberRed, emberGreen, emberBlue = 255, 0, 0
 local burnShown = pacing.dormantBurn
 local edgeShown = edgeDormant
-local joltStep = 0
-local joltedAt = 0
-local joltFlare = 0
+local hasCollapsed = false
+local collapsedAt = 0
 local lastProgress = 0
 
 local function openPlane( orb, viewHalfHeight )
@@ -205,7 +199,7 @@ local function emberBrightness()
     local now = CurTime()
     local flicker = orbDraw.flicker( now, ember.flickerFastRate, ember.flickerSlowRate, 0 )
     local resting = ember.restBrightness + ember.flickerSize * flicker
-    local flare = joltFlare * orbDraw.pulse( now - joltedAt, 0, ember.flareDuration )
+    local flare = orbDraw.pulse( now - collapsedAt, 0, ember.flareDuration )
 
     return Lerp( flare, resting, 1 )
 end
@@ -235,47 +229,33 @@ local function shadeLayers()
     cam.End2D()
 end
 
-local function stepAt( progress )
-    local step = 0
-
-    for i = 1, collapseStep do
-        if progress >= joltThresholds[i] then step = i end
-    end
-
-    return step
-end
-
-local function jolt( step )
+local function startCollapse()
     local ply = LocalPlayer()
-    local strength = ( step / collapseStep ) ^ pacing.power
-    local pitch = jolts.basePitch - jolts.pitchDropPerStep * step
-    local volume = Lerp( strength, jolts.quietVolume, 1 )
-    local sound = jolts.sounds[math_random( #jolts.sounds )]
-    local shake = jolts.peakShake * strength
+    local crackSound = collapse.sounds[math_random( #collapse.sounds )]
 
-    joltedAt = CurTime()
-    joltFlare = Lerp( strength, jolts.faintFlare, 1 )
+    collapsedAt = CurTime()
 
-    ply:EmitSound( sound, jolts.soundLevel, pitch, volume )
+    ply:EmitSound( crackSound, collapse.soundLevel, collapse.crackPitch )
+    ply:EmitSound( collapse.shatterSound, collapse.soundLevel, collapse.shatterPitch )
 
-    if step == collapseStep then
-        ply:EmitSound( jolts.collapseSound, jolts.soundLevel, jolts.collapsePitch )
-    end
-
-    util.ScreenShake( ply:GetPos(), shake, jolts.shakeFrequency, jolts.shakeDuration, 0 )
+    util.ScreenShake( ply:GetPos(), collapse.shake, collapse.shakeFrequency, collapse.shakeDuration, 0 )
 end
 
-local function burnAt( progress, step )
-    if step == 0 then return pacing.dormantBurn end
-    if step == collapseStep then return pacing.collapsedBurn end
+local function burnAt( progress )
+    if progress < burnStartProgress then return pacing.dormantBurn end
+    if progress >= collapseProgress then return pacing.collapsedBurn end
 
-    local sinceFirstJolt = progress - joltThresholds[1]
-    local surge = math_sin( sinceFirstJolt * pacing.surgeFrequency ) * pacing.surgeSize
-    local crawled = ( sinceFirstJolt + surge ) / pacing.progressSpan
-    local jolted = step / collapseStep
-    local paced = Lerp( pacing.joltShare, crawled, jolted )
+    local swellStart = pacing.swellStartProgress
 
-    return Lerp( paced ^ pacing.power, pacing.firstBurn, pacing.lockBurn )
+    if progress < swellStart then
+        local reached = ( progress - burnStartProgress ) / ( swellStart - burnStartProgress )
+
+        return Lerp( reached ^ pacing.reachPower, pacing.firstBurn, pacing.reachedBurn )
+    end
+
+    local swollen = ( progress - swellStart ) / ( collapseProgress - swellStart )
+
+    return Lerp( swollen ^ pacing.swellPower, pacing.reachedBurn, pacing.collapsedBurn )
 end
 
 local function edgeBurnAt( progress )
@@ -288,19 +268,19 @@ end
 
 ---@param progress number
 function rift.update( progress )
-    local step = stepAt( progress )
+    local isCollapsing = progress >= collapseProgress
     local isReceding = progress < lastProgress
-    local isRushing = isReceding or step == collapseStep
+    local isRushing = isReceding or isCollapsing
 
-    if step > joltStep then jolt( step ) end
+    if isCollapsing and not hasCollapsed then startCollapse() end
 
-    joltStep = step
+    hasCollapsed = isCollapsing
     lastProgress = progress
 
-    local target = isReceding and pacing.dormantBurn or burnAt( progress, step )
-    local speed = isRushing and pacing.rushSpeed or pacing.lurchSpeed
+    local target = isReceding and pacing.dormantBurn or burnAt( progress )
+    local speed = isRushing and pacing.rushSpeed or pacing.creepSpeed
     local tickInterval = engine.TickInterval()
-    local edgeCreep = math.Approach( edgeShown, edgeBurnAt( progress ), pacing.lurchSpeed * tickInterval )
+    local edgeCreep = math.Approach( edgeShown, edgeBurnAt( progress ), pacing.creepSpeed * tickInterval )
 
     burnShown = math.Approach( burnShown, target, speed * tickInterval )
     edgeShown = isReceding and edgeDormant or edgeCreep
@@ -352,7 +332,7 @@ function rift.close()
     isEdgePainted = false
     burnShown = pacing.dormantBurn
     edgeShown = edgeDormant
-    joltStep = 0
+    hasCollapsed = false
     lastProgress = 0
 end
 

@@ -1,5 +1,3 @@
-DEFINE_BASECLASS( "base_gmodentity" )
-
 ---@class TheOrb : ENT
 ---@field GetRadius fun( self: TheOrb ): number
 ---@field SetRadius fun( self: TheOrb, radius: number )
@@ -29,7 +27,7 @@ local ENT = ENT
 ---@field GotZapped boolean?
 ---@field ZapImmune boolean?
 ---@field ZapBuzzSound integer?
----@field DiedFromOrb boolean?
+---@field ZappedByOrbAt number? when this client saw an orb start zapping the player
 ---@field CPPIGetOwner ( fun( self: Entity ): Player? )? only present with a prop protection addon
 ---@field CPPISetOwner ( fun( self: Entity, owner: Player ) )? only present with a prop protection addon
 
@@ -41,6 +39,7 @@ local ENT = ENT
 ---@field ScreamLoop integer?
 
 ENT.Type = "anim"
+ENT.Base = "base_gmodentity"
 ENT.PrintName = "The Orb"
 ENT.Purpose = "???"
 ENT.RenderGroup = RENDERGROUP_BOTH
@@ -52,9 +51,12 @@ ENT.Material = "models/XQM/LightLinesRed_tool"
 ENT.Model = "models/hunter/misc/sphere1x1.mdl"
 ENT.IsOrb = true
 
-OrbManager = {
-    orbs = {}
-}
+ENT.DefaultZapRange = 750
+ENT.DefaultPullDistance = 3000
+ENT.DefaultMergeChance = 0.0025
+ENT.DefaultEnergyColor = Vector( 255, 0, 0 )
+
+OrbManager = OrbManager or { orbs = {} }
 
 function OrbManager.AddOrb( orb )
     OrbManager.orbs[orb] = true
@@ -94,16 +96,16 @@ function ENT:SetupDataTables()
     self:NetworkVar( "Vector", 0, "EnergyColor" )
 
     if SERVER then
-        self:SetRadius( 750 )
-        self:SetPullDistance( 3000 )
+        self:SetRadius( self.DefaultZapRange )
+        self:SetPullDistance( self.DefaultPullDistance )
         self:SetZapsProps( true )
         self:SetTakesRevenge( true )
         self:SetPullsViews( true )
         self:SetZapsPlayers( true )
         self:SetZapsNPCs( true )
         self:SetGazesPlayers( true )
-        self:SetMergeChance( 0.0025 )
-        self:SetEnergyColor( Vector( 255, 0, 0 ) )
+        self:SetMergeChance( self.DefaultMergeChance )
+        self:SetEnergyColor( self.DefaultEnergyColor )
     end
 end
 

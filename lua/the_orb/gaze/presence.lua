@@ -32,11 +32,10 @@ local render_SetStencilCompareFunction = render.SetStencilCompareFunction
 
 local fullShade = 255
 local closestViewRadii = 1.2
+local idleArrival = 0.3
 
 local orbMark = 1
 local crackMark = 2
-
-local arrivalProgress = 0.04
 
 local eclipseFaintest = 0.85
 local eclipsePower = 0.5
@@ -85,9 +84,10 @@ local warpMat = orbDraw.createWarpMaterial( "TheOrb_PresenceOrbWarp", "effects/s
 ---@field now number
 ---@field flicker number brightness of the orb's glow
 ---@field strength number rises from 0 to 1 until the gaze locks
----@field arrival number rises from 0 to 1 over the first moments of a gaze
+---@field arrival number rests at a faint level and rises to 1 over the first moments of a gaze
 ---@field tint Vector the orb's energy color, from 0 to 1 per channel
 ---@field crackOpenness number? from 0 to 1 once the crack has started to open
+---@field showsThroughWalls boolean?
 presence.frame = presence.frame or { now = 0, flicker = 0, strength = 0, arrival = 0, tint = Vector() }
 
 include( "the_orb/gaze/presence_ring.lua" )
@@ -153,7 +153,8 @@ local function startFrame( orb, progress )
     frame.now = now
     frame.flicker = glowRestBrightness + glowFlickerSize * flicker
     frame.strength = math_min( progress / gaze.lockProgress, 1 )
-    frame.arrival = math_min( progress / arrivalProgress, 1 )
+    frame.arrival = Lerp( math_min( progress / gaze.arrivalProgress, 1 ), idleArrival, 1 )
+    frame.showsThroughWalls = progress > 0
 
     frame.tint:Set( orb:GetEnergyColor() )
     frame.tint:Div( fullShade )
@@ -161,21 +162,16 @@ local function startFrame( orb, progress )
     paintMat:SetVector( "$color", frame.tint )
 end
 
-local function updateCrack( progress )
+local function crackOpennessAt( progress )
     local opensAt = gaze.intensifyProgress
-
-    if progress <= opensAt then
-        frame.crackOpenness = nil
-        anchorAngle = nil
-
-        return
-    end
+    if progress <= opensAt then return end
 
     local openingSpan = crackOpeningDuration / gaze.riseDuration
     local opened = math_min( ( progress - opensAt ) / openingSpan, 1 )
 
     anchorAngle = anchorAngle or toEye:Angle()
-    frame.crackOpenness = opened ^ crackEasePower
+
+    return opened ^ crackEasePower
 end
 
 local function markOrb( orb )
@@ -189,6 +185,8 @@ local function markOrb( orb )
 end
 
 local function drawWarp( orbPos, silhouetteRadius )
+    if frame.strength <= 0 then return end
+
     local size = silhouetteRadius * warpReach * 2
 
     render.UpdateRefractTexture()
@@ -253,7 +251,7 @@ local function drawGloom()
 end
 
 local function drawAroundOrb( orbPos, silhouetteRadius )
-    cam_IgnoreZ( true )
+    cam_IgnoreZ( frame.showsThroughWalls )
     drawWarp( orbPos, silhouetteRadius )
 
     cam_PushModelMatrix( discMatrix )
@@ -266,7 +264,7 @@ local function drawAroundOrb( orbPos, silhouetteRadius )
 end
 
 local function drawOverOrb()
-    cam_IgnoreZ( true )
+    cam_IgnoreZ( frame.showsThroughWalls )
     cam_PushModelMatrix( discMatrix )
     ring.drawRim()
     cam_PopModelMatrix()
@@ -294,10 +292,10 @@ local function drawCrack( orbPos, radius )
 end
 
 ---@param orb TheOrb
----@param progress number
+---@param progress number 0 for an orb the viewer is not gazing at
 function presence.draw( orb, progress )
     local orbPos = orb:WorldSpaceCenter()
-    local radius = ( orb:OBBMaxs().x - orb:OBBMins().x ) / 2
+    local radius = orb:GetBallRadius()
 
     toEye:Set( EyePos() )
     toEye:Sub( orbPos )
@@ -308,7 +306,7 @@ function presence.draw( orb, progress )
     local silhouetteRadius = faceDiscToEye( orbPos, radius, distance )
 
     startFrame( orb, progress )
-    updateCrack( progress )
+    frame.crackOpenness = crackOpennessAt( progress )
 
     orbDraw.startStencil()
     markOrb( orb )

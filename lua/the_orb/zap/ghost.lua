@@ -138,5 +138,7 @@ function fx.replaceTargetWithGhost( zap )
     end
 
     fx.transformGhost( ghost, identity )
+
     target:SetNoDraw( true )
+    zap.hidTarget = true
 end

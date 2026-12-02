@@ -100,11 +100,15 @@ end
 ---@param width number
 ---@param darkness number
 function fx.drawVoid( paths, width, darkness )
+    if darkness <= 0 then return end
+
+    local shade = math_min( 1, darkness )
+
     render_SetMaterial( fx.beamMat )
     startDarkening()
 
     for _ = 1, voidPasses do
-        drawLayer( paths, width, white, math_min( 1, darkness ) )
+        drawLayer( paths, width, white, shade )
     end
 
     render.OverrideBlend( false )
@@ -144,8 +148,10 @@ function fx.drawPaths( paths, width, zap, brightness, whiteness )
     drawLayer( paths, width * bodyWidthScale, zap.color, brightness )
     fx.drawVoid( paths, width * voidWidthScale, brightness * voidStrength * blackness )
 
-    drawRim( paths, width * rimGlowWidthScale, zap.color, rimBrightness )
-    drawRim( paths, width * rimWidthScale, zap.hotColor, rimBrightness )
+    if rimBrightness > 0 then
+        drawRim( paths, width * rimGlowWidthScale, zap.color, rimBrightness )
+        drawRim( paths, width * rimWidthScale, zap.hotColor, rimBrightness )
+    end
 
     if whiteness > 0 then
         render_SetMaterial( fx.beamMat )

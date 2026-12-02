@@ -38,6 +38,7 @@ TheOrbZap = TheOrbZap or {}
 ---@field leaderDuration number
 ---@field strikeAt number
 ---@field struck boolean? the strike effects have started
+---@field hidTarget boolean? the ghost stands in for the target, which is hidden until the zap ends
 ---@field closed boolean? the impact effect has finished
 
 include( "the_orb/draw.lua" )
@@ -54,11 +55,13 @@ local fx = TheOrbZap
 local orbDraw = TheOrbDraw
 
 local math_max = math.max
-local math_min = math.min
+local math_Clamp = math.Clamp
 local math_Rand = math.Rand
 local math_random = math.random
 local table_insert = table.insert
 local table_remove = table.remove
+
+local zapDeathWindow = 2
 
 local leaderCoreWidth = 6
 local leaderBrightness = 0.7
@@ -188,8 +191,7 @@ local function buildCracks( origin, direction )
     return cracks
 end
 
-local function drawRupture( zap, strength )
-    local darkness = math_min( 1, strength )
+local function drawRupture( zap, darkness )
     local flicker = math_Rand( ruptureMinFlicker, 1 )
     local origin = zap.startPos + VectorRand() * ruptureJitter
 
@@ -197,7 +199,14 @@ local function drawRupture( zap, strength )
     fx.drawVoid( buildCracks( zap.startPos, zap.direction ), crackWidth, darkness )
 end
 
-local function stepLeader( zap, now, progress )
+local function leaderProgress( zap, now )
+    local untilStrike = zap.strikeAt - now
+
+    return math_Clamp( 1 - untilStrike / zap.leaderDuration, 0, 1 )
+end
+
+local function stepLeader( zap, now )
+    local progress = leaderProgress( zap, now )
     local span = zap.endPos - zap.startPos
     local reach = Lerp( progress, leaderMinReach, 1 ) * math_Rand( leaderReachJitter, 1 )
     local scatter = VectorRand() * span:Length() * leaderScatter * ( 1 - progress )
@@ -208,12 +217,8 @@ local function stepLeader( zap, now, progress )
 end
 
 local function drawLeader( zap, now )
-    local untilStrike = zap.strikeAt - now
-    local progress = 1 - untilStrike / zap.leaderDuration
+    local progress = leaderProgress( zap, now )
     local brightness = leaderBrightness * math_Rand( leaderMinFlicker, 1 )
-
-    if now >= zap.nextLeaderStep then stepLeader( zap, now, progress ) end
-    fx.darkenScreen( zap, progress )
 
     drawRupture( zap, progress )
     fx.drawPaths( zap.leaderTrunk, leaderCoreWidth, zap, brightness, 0 )
@@ -234,27 +239,42 @@ local function strike( zap, now )
     end
 end
 
-local function drawImpact( zap, now, age )
+local function updateLeader( zap, now )
+    if now >= zap.nextLeaderStep then stepLeader( zap, now ) end
+
+    fx.darkenScreen( zap, leaderProgress( zap, now ) )
+end
+
+local function updateImpact( zap, now, age )
+    if not zap.struck then strike( zap, now ) end
+    if zap.targetIsOrb then return end
+
+    if zap.isDrain then
+        fx.updateDrain( zap, age )
+    else
+        fx.updateObliteration( zap, now, age )
+    end
+end
+
+local function drawImpact( zap, age )
     if zap.targetIsOrb then return end
 
     if zap.isDrain then
         fx.drawDrain( zap, age )
     else
-        fx.drawObliteration( zap, now, age )
+        fx.drawObliteration( zap, age )
     end
 
     fx.drawFlashSprite( zap.endPos, zap.targetRadius * contactFlashScale, age, contactFlashDuration )
 end
 
-local function drawStrike( zap, now, age )
-    if not zap.struck then strike( zap, now ) end
-
+local function drawStrike( zap, age )
     local brightness = channelBrightness( zap, age )
     local whiteness = channelWhiteness( zap, age )
     local widthScale = Lerp( brightness, afterglowWidthScale, 1 )
     local branchBrightness = branchFlashBrightness * ( 1 - age / branchFlashDuration )
 
-    drawImpact( zap, now, age )
+    drawImpact( zap, age )
     drawRupture( zap, brightness )
     fx.drawPaths( zap.trunk, coreWidth * widthScale, zap, brightness, whiteness )
 
@@ -292,13 +312,13 @@ local function removeZap( index )
     local zap = zaps[index]
 
     if zap.ghost then fx.removeGhost( zap.ghost ) end
-    if IsValid( zap.target ) then zap.target:SetNoDraw( false ) end
+    if zap.hidTarget and IsValid( zap.target ) then zap.target:SetNoDraw( false ) end
 
     table_remove( zaps, index )
 end
 
-local function drawZaps( _, isDrawingSkybox, isDrawing3DSkybox )
-    if isDrawingSkybox or isDrawing3DSkybox then return end
+local function drawZaps( isDrawingDepth, isDrawingSkybox, isDrawing3DSkybox )
+    if isDrawingDepth or isDrawingSkybox or isDrawing3DSkybox then return end
 
     local now = CurTime()
 
@@ -309,6 +329,20 @@ local function drawZaps( _, isDrawingSkybox, isDrawing3DSkybox )
     fx.prepareTextures()
     drawWarps( now )
 
+    for _, zap in ipairs( zaps ) do
+        if zap.struck then
+            drawStrike( zap, now - zap.strikeAt )
+        else
+            drawLeader( zap, now )
+        end
+    end
+end
+
+local function updateZaps()
+    local now = CurTime()
+
+    fx.removeFadedShadows( now )
+
     for z = #zaps, 1, -1 do
         local zap = zaps[z]
         local age = now - zap.strikeAt
@@ -316,20 +350,21 @@ local function drawZaps( _, isDrawingSkybox, isDrawing3DSkybox )
         if age > zap.lifetime then
             removeZap( z )
         elseif age < 0 then
-            drawLeader( zap, now )
+            updateLeader( zap, now )
         else
-            drawStrike( zap, now, age )
+            updateImpact( zap, now, age )
         end
     end
 end
 
+hook.Add( "Think", "TheOrb_UpdateZaps", updateZaps )
 hook.Add( "PostDrawTranslucentRenderables", "TheOrb_DrawZaps", drawZaps )
 
 local function playerStrikePoint( ply )
     local head = ply:EyePos() - playerEyeDrop
     local lowest = LerpVector( playerLowestStrikeHeight, ply:GetPos(), head )
 
-    return LerpVector( math.random(), lowest, head )
+    return LerpVector( math_random(), lowest, head )
 end
 
 local function strikePoint( target )
@@ -370,7 +405,7 @@ local function addZap( orb, target, isDrain )
         target = target,
         targetIsOrb = target.IsOrb,
         targetIsPlayer = target:IsPlayer(),
-        targetRadius = math.Clamp( target:BoundingRadius(), targetMinRadius, targetMaxRadius ),
+        targetRadius = math_Clamp( target:BoundingRadius(), targetMinRadius, targetMaxRadius ),
         ghost = fx.createGhost( target ),
         isDrain = isDrain,
         drainAngle = drainAngle,
@@ -401,9 +436,7 @@ net.Receive( "TheOrb_Zap", function()
 
     if not IsValid( target ) then return end
 
-    if target:IsPlayer() then
-        target.DiedFromOrb = true
-    end
+    if target:IsPlayer() then target.ZappedByOrbAt = CurTime() end
 
     local isOwnZap = target == LocalPlayer()
     local isOwnDrain = isDrain and isOwnZap
@@ -415,9 +448,12 @@ net.Receive( "TheOrb_Zap", function()
     orb:StartZap( target )
 end )
 
-hook.Add( "CreateClientsideRagdoll", "TheOrb_ZapRagdoll", function( ent, ragdoll )
-    if not ent.DiedFromOrb then return end
+hook.Add( "CreateClientsideRagdoll", "TheOrb_HideZappedRagdoll", function( ent, ragdoll )
+    local zappedAt = ent.ZappedByOrbAt
+    if not zappedAt then return end
 
-    ragdoll:SetNoDraw( true )
-    ent.DiedFromOrb = false
+    ent.ZappedByOrbAt = nil
+
+    local diedFromZap = CurTime() - zappedAt <= zapDeathWindow
+    if diedFromZap then ragdoll:SetNoDraw( true ) end
 end )

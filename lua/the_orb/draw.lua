@@ -15,7 +15,7 @@ local wallGap = 12
 
 local white = Color( 255, 255, 255 )
 local vertexPos = Vector()
-local wallTrace = { mask = MASK_SOLID_BRUSHONLY }
+local wallTrace = { mask = MASK_SOLID_BRUSHONLY, output = {} }
 
 ---@param name string
 ---@return IMaterial material shows each vertex in its own color and alpha
@@ -113,7 +113,9 @@ function orbDraw.orbitOrigin( pivot, angles, distance )
     wallTrace.start = pivot
     wallTrace.endpos = pivot - angles:Forward() * distance
 
-    local blocked = util.TraceLine( wallTrace )
+    util.TraceLine( wallTrace )
+
+    local blocked = wallTrace.output
 
     return blocked.HitPos + blocked.HitNormal * wallGap
 end

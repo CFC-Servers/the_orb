@@ -178,9 +178,7 @@ hook.Add( "EntityTakeDamage", "TheOrb_Revenge", function( ent, dmg )
     if not ent:GetTakesRevenge() then return end
 
     local inflictor = dmg:GetInflictor()
-    if IsValid( inflictor ) then
-        ent:Zap( inflictor )
-    end
+    if IsValid( inflictor ) then ent:Zap( inflictor ) end
 end )
 
 hook.Add( "PlayerSpawn", "TheOrb_PlayerReset", function( ply )

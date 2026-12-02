@@ -63,10 +63,11 @@ local effectStrength = 0
 local strengthAtGazeStart = 0
 local approachFraction = 0
 local pullStartAngle
-local gazeBrokenAt = -immunityDuration
+local immuneSince = -immunityDuration
 local landingPitch = 0
 local landingYaw = 0
 local lastLookedOrWalkedAt = 0
+local wasGazing = false
 local pullStartedAt
 local sightTrace = {}
 local sightTraceResult = {}
@@ -147,21 +148,31 @@ local function noteInput( cmd, ply )
     local hasInput = hasLookedOrWalked( cmd )
     local hasBrokenPull = hasInput and pullStartedAt ~= nil
 
-    if hasBrokenPull then gazeBrokenAt = RealTime() end
+    if hasBrokenPull then immuneSince = RealTime() end
     if hasInput or not ply:Alive() then lastLookedOrWalkedAt = RealTime() end
 end
 
-local function orbPullingView( cmd, ply, eyePos, viewAngles )
-    noteInput( cmd, ply )
-
+local function findPullingOrb( ply, eyePos, viewAngles )
     if not ply:Alive() then return end
 
-    local immuneUntil = gazeBrokenAt + immunityDuration
+    local immuneUntil = immuneSince + immunityDuration
     local stillSince = math_max( lastLookedOrWalkedAt, immuneUntil )
     local stillFor = RealTime() - stillSince
     if stillFor < stillnessDelay then return end
 
     return nearestVisibleOrb( ply, eyePos, viewAngles:Forward() )
+end
+
+local function startPull( angleFromOrb )
+    pullStartedAt = RealTime()
+    pullStartAngle = math_max( angleFromOrb, minEffectArc )
+    landingPitch = math_Rand( -landingScatter, landingScatter )
+    landingYaw = math_Rand( -landingScatter, landingScatter )
+end
+
+local function stopPull()
+    pullStartedAt = nil
+    pullStartAngle = nil
 end
 
 local function angularRadius( orb, eyePos )
@@ -181,46 +192,17 @@ local function approachTowardOrb( orbAngularRadius, angleFromOrb )
     return 1 - remaining
 end
 
-local wasGazing = false
-
 local function noteGazeState( ply )
     local isGazing = gaze.progress( ply ) > 0
     local hasGazeEnded = wasGazing and not isGazing
 
     if not isGazing then strengthAtGazeStart = effectStrength end
-    if hasGazeEnded then gazeBrokenAt = RealTime() end
+    if hasGazeEnded then immuneSince = RealTime() end
 
     wasGazing = isGazing
 end
 
-local function pullViewTowardOrb( cmd )
-    local ply = LocalPlayer()
-    local eyePos = ply:EyePos()
-    local viewAngles = cmd:GetViewAngles()
-
-    noteGazeState( ply )
-
-    local orb, angleFromOrb = orbPullingView( cmd, ply, eyePos, viewAngles )
-
-    if not orb then
-        pullStartedAt = nil
-        pullStartAngle = nil
-        return
-    end
-
-    if not pullStartedAt then
-        pullStartedAt = RealTime()
-        pullStartAngle = math_max( angleFromOrb, minEffectArc )
-        landingPitch = math_Rand( -landingScatter, landingScatter )
-        landingYaw = math_Rand( -landingScatter, landingScatter )
-    end
-
-    pullingOrb = orb
-
-    local orbAngularRadius = angularRadius( orb, eyePos )
-    approachFraction = approachTowardOrb( orbAngularRadius, angleFromOrb )
-
-    local towardOrb = ( orb:GetPos() - eyePos ):Angle()
+local function turnTowardLanding( cmd, viewAngles, towardOrb, orbAngularRadius )
     local landingPitchAngle = towardOrb.p + landingPitch * orbAngularRadius
     local landingYawAngle = towardOrb.y + landingYaw * orbAngularRadius
 
@@ -240,6 +222,28 @@ local function pullViewTowardOrb( cmd )
     viewAngles.y = viewAngles.y + yawOffset * turnFraction
 
     cmd:SetViewAngles( viewAngles )
+end
+
+local function pullViewTowardOrb( cmd )
+    local ply = LocalPlayer()
+    local eyePos = ply:EyePos()
+    local viewAngles = cmd:GetViewAngles()
+
+    noteGazeState( ply )
+    noteInput( cmd, ply )
+
+    local orb, angleFromOrb = findPullingOrb( ply, eyePos, viewAngles )
+    if not orb then return stopPull() end
+
+    if not pullStartedAt then startPull( angleFromOrb ) end
+
+    pullingOrb = orb
+
+    local orbAngularRadius = angularRadius( orb, eyePos )
+    local towardOrb = ( orb:GetPos() - eyePos ):Angle()
+
+    approachFraction = approachTowardOrb( orbAngularRadius, angleFromOrb )
+    turnTowardLanding( cmd, viewAngles, towardOrb, orbAngularRadius )
 end
 
 local function strengthDuringGaze( ply, progress )
@@ -298,6 +302,9 @@ local function drawPullWarp( _, isDrawingSkybox, isDrawing3DSkybox )
 end
 
 hook.Add( "TheOrb_OrbAdded", "TheOrb_StartMagnetism", function()
+    local isFirstOrb = table.Count( OrbManager.orbs ) == 1
+    if isFirstOrb then lastLookedOrWalkedAt = RealTime() end
+
     hook.Add( "CreateMove", "TheOrb_Magnetism", pullViewTowardOrb )
     hook.Add( "RenderScreenspaceEffects", "TheOrb_Magnetism", drawPullEffect )
     hook.Add( "PostDrawTranslucentRenderables", "TheOrb_Magnetism", drawPullWarp )
@@ -308,7 +315,9 @@ hook.Add( "TheOrb_LastOrbRemoved", "TheOrb_StopMagnetism", function()
     hook.Remove( "RenderScreenspaceEffects", "TheOrb_Magnetism" )
     hook.Remove( "PostDrawTranslucentRenderables", "TheOrb_Magnetism" )
 
-    pullStartedAt = nil
-    pullStartAngle = nil
+    stopPull()
+
     effectStrength = 0
+    wasGazing = false
+    pullingOrb = nil
 end )

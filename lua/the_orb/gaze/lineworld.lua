@@ -27,7 +27,6 @@ local normalLightingMode = 0
 local worldMat = Material( "models/XQM/LightLinesRed_tool" )
 local modelMat = Material( "models/shadertest/shader4" )
 
-local vecZero = Vector( 0, 0, 0 )
 local textureView = { drawviewmodel = false, drawhud = false }
 local isDrawing = false
 local isDrawingTexture = false
@@ -133,7 +132,7 @@ function lineWorld.clearSky()
     render_OverrideDepthEnable( true, false )
     render_SetLightingMode( brightLightingMode )
 
-    cam.Start3D( vecZero, EyeAngles() )
+    cam.Start3D( vector_origin, EyeAngles() )
     render_Clear( skyRed, 0, 0, 255, true, false )
     cam.End3D()
 

@@ -29,6 +29,8 @@ end
 
 local viewVerticalTangent = verticalTangentOf( defaultFov )
 local gazeEyePos = Vector()
+local gazeView = { drawviewer = false }
+local mergedSceneView = { drawviewmodel = false }
 local isFacingDeathSpot = false
 
 ---@type number?
@@ -55,6 +57,23 @@ local function pullOrigin( orb, pullFraction )
     return LerpVector( easedPull, gazeEyePos, contactPos )
 end
 
+local function viewFrom( origin, angles, fov )
+    gazeView.origin = origin
+    gazeView.angles = angles
+    gazeView.fov = fov
+
+    return gazeView
+end
+
+local function faceDeathSpot( ply, orbPos )
+    local towardDeathSpot = ( gazeEyePos - orbPos ):Angle()
+
+    isFacingDeathSpot = true
+    ply:SetEyeAngles( towardDeathSpot )
+
+    return towardDeathSpot
+end
+
 local function mergedView( ply, angles, fov )
     local orb = ply:GetNW2Entity( "TheOrb_GazingAt" )
     if not IsValid( orb ) then return end
@@ -64,29 +83,15 @@ local function mergedView( ply, angles, fov )
     local fovResetFraction = math_min( mergeAge / fovResetDuration, 1 )
     local mergedFov = Lerp( fovResetFraction, fovFittingOrb( orb, gazeEyePos ), fov )
 
-    if mergeAge >= mergePullDuration then
-        if not isFacingDeathSpot then
-            isFacingDeathSpot = true
-            angles = ( gazeEyePos - orbPos ):Angle()
-            ply:SetEyeAngles( angles )
-        end
+    if mergeAge < mergePullDuration then
+        local origin = pullOrigin( orb, mergeAge / mergePullDuration )
 
-        return {
-            origin = TheOrbDraw.orbitOrigin( orbPos, angles, mergeOrbitDistance ),
-            angles = angles,
-            fov = mergedFov,
-            drawviewer = false
-        }
+        return viewFrom( origin, ( orbPos - origin ):Angle(), mergedFov )
     end
 
-    local origin = pullOrigin( orb, mergeAge / mergePullDuration )
+    if not isFacingDeathSpot then angles = faceDeathSpot( ply, orbPos ) end
 
-    return {
-        origin = origin,
-        angles = ( orbPos - origin ):Angle(),
-        fov = mergedFov,
-        drawviewer = false
-    }
+    return viewFrom( TheOrbDraw.orbitOrigin( orbPos, angles, mergeOrbitDistance ), angles, mergedFov )
 end
 
 local function mergeDarkness()
@@ -120,22 +125,19 @@ function camera.calcView( ply, pos, angles, fov )
 
     viewVerticalTangent = verticalTangentOf( viewFov )
 
-    return {
-        origin = pos,
-        angles = angles,
-        fov = viewFov,
-        drawviewer = false
-    }
+    return viewFrom( pos, angles, viewFov )
 end
 
 ---@param origin Vector
 ---@param angles Angle
 ---@param fov number
----@return boolean? isRendered
+---@return boolean isRendered
 function camera.renderMergedScene( origin, angles, fov )
-    if not mergeStartedAt then return end
+    mergedSceneView.origin = origin
+    mergedSceneView.angles = angles
+    mergedSceneView.fov = fov
 
-    gaze.lineWorld.render( { origin = origin, angles = angles, fov = fov, drawviewmodel = false } )
+    gaze.lineWorld.render( mergedSceneView )
 
     cam.Start2D()
     surface.SetDrawColor( 0, 0, 0, 255 * mergeDarkness() )

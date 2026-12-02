@@ -179,11 +179,9 @@ local function renderScene( origin, angles, fov )
     return true
 end
 
-local function drawGazingPlayer( ply )
+local function drawGazingPlayer( ply, progress )
     local orb = ply:GetNW2Entity( "TheOrb_GazingAt" )
     if not IsValid( orb ) then return end
-
-    local progress = gaze.progress( ply )
 
     if ply == LocalPlayer() then
         drawOwnGaze( orb, progress )
@@ -192,15 +190,30 @@ local function drawGazingPlayer( ply )
     end
 end
 
-local function drawGazingPlayers( _, isDrawingSkybox, isDrawing3DSkybox )
-    if isDrawingSkybox or isDrawing3DSkybox then return end
+local function drawIdleOrbs()
+    if camera.isMerging() or lineWorld.isDrawingTexture() then return end
+
+    local viewer = LocalPlayer()
+    local viewerIsGazing = viewer:Alive() and gaze.progress( viewer ) > 0
+    local gazedOrb = viewerIsGazing and viewer:GetNW2Entity( "TheOrb_GazingAt" )
+
+    for orb in pairs( OrbManager.orbs ) do
+        if orb ~= gazedOrb then presence.draw( orb, 0 ) end
+    end
+end
+
+local function drawGazingPlayers( isDrawingDepth, isDrawingSkybox, isDrawing3DSkybox )
+    if isDrawingDepth or isDrawingSkybox or isDrawing3DSkybox then return end
 
     cam.Start3D()
 
-    for _, ply in ipairs( player.GetAll() ) do
-        local plyIsGazing = ply:Alive() and gaze.progress( ply ) > 0
+    drawIdleOrbs()
 
-        if plyIsGazing then drawGazingPlayer( ply ) end
+    for _, ply in player.Iterator() do
+        local progress = gaze.progress( ply )
+        local plyIsGazing = ply:Alive() and progress > 0
+
+        if plyIsGazing then drawGazingPlayer( ply, progress ) end
     end
 
     cam.End3D()
@@ -239,11 +252,11 @@ local function startGazeEffects()
     LocalPlayer():SetDSP( gazeDsp, false )
 
     -- ULib runs hooks with this priority before other addons' camera hooks
-    hook.Add( "CalcView", "TheOrb_Gazing", camera.calcView, HOOK_HIGH )
-    hook.Add( "RenderScene", "TheOrb_Gazing", renderScene )
-    hook.Add( "PrePlayerDraw", "TheOrb_Gazing", lineWorld.hidesPlayer )
-    hook.Add( "RenderScreenspaceEffects", "TheOrb_Gazing", screenEffects )
-    hook.Add( "HUDShouldDraw", "TheOrb_Gazing", hideHud )
+    hook.Add( "CalcView", "TheOrb_GazeView", camera.calcView, HOOK_HIGH )
+    hook.Add( "RenderScene", "TheOrb_GazeLineWorldScene", renderScene )
+    hook.Add( "PrePlayerDraw", "TheOrb_GazeHideOwnBody", lineWorld.hidesPlayer )
+    hook.Add( "RenderScreenspaceEffects", "TheOrb_GazeScreenEffects", screenEffects )
+    hook.Add( "HUDShouldDraw", "TheOrb_GazeHideHud", hideHud )
 end
 
 local function startMerge()
@@ -257,11 +270,11 @@ local function stopGazeEffects()
     isGazing = false
     camera.stopMerge()
 
-    hook.Remove( "CalcView", "TheOrb_Gazing" )
-    hook.Remove( "RenderScene", "TheOrb_Gazing" )
-    hook.Remove( "PrePlayerDraw", "TheOrb_Gazing" )
-    hook.Remove( "RenderScreenspaceEffects", "TheOrb_Gazing" )
-    hook.Remove( "HUDShouldDraw", "TheOrb_Gazing" )
+    hook.Remove( "CalcView", "TheOrb_GazeView" )
+    hook.Remove( "RenderScene", "TheOrb_GazeLineWorldScene" )
+    hook.Remove( "PrePlayerDraw", "TheOrb_GazeHideOwnBody" )
+    hook.Remove( "RenderScreenspaceEffects", "TheOrb_GazeScreenEffects" )
+    hook.Remove( "HUDShouldDraw", "TheOrb_GazeHideHud" )
     timer.Remove( "TheOrb_DelayScreaming" )
 
     if chantSound then
@@ -301,17 +314,17 @@ end
 hook.Add( "TheOrb_OrbAdded", "TheOrb_StartGazeTick", function( orb )
     orb.RenderOverride = lineWorld.drawOrb
 
-    hook.Add( "Tick", "TheOrb_Gazing", gazeTick )
-    hook.Add( "CalcMainActivity", "TheOrb_Gazing", calcMainActivity )
-    hook.Add( "PostDrawTranslucentRenderables", "TheOrb_Gazing", drawGazingPlayers )
-    hook.Add( "PostDraw2DSkyBox", "TheOrb_LineWorld", lineWorld.clearSky )
+    hook.Add( "Tick", "TheOrb_GazeTick", gazeTick )
+    hook.Add( "CalcMainActivity", "TheOrb_GazeTranceAnimation", calcMainActivity )
+    hook.Add( "PostDrawTranslucentRenderables", "TheOrb_DrawGazingPlayers", drawGazingPlayers )
+    hook.Add( "PostDraw2DSkyBox", "TheOrb_GazeLineWorldSky", lineWorld.clearSky )
 end )
 
 hook.Add( "TheOrb_LastOrbRemoved", "TheOrb_StopGazeTick", function()
     if isGazing then stopGazeEffects() end
 
-    hook.Remove( "Tick", "TheOrb_Gazing" )
-    hook.Remove( "CalcMainActivity", "TheOrb_Gazing" )
-    hook.Remove( "PostDrawTranslucentRenderables", "TheOrb_Gazing" )
-    hook.Remove( "PostDraw2DSkyBox", "TheOrb_LineWorld" )
+    hook.Remove( "Tick", "TheOrb_GazeTick" )
+    hook.Remove( "CalcMainActivity", "TheOrb_GazeTranceAnimation" )
+    hook.Remove( "PostDrawTranslucentRenderables", "TheOrb_DrawGazingPlayers" )
+    hook.Remove( "PostDraw2DSkyBox", "TheOrb_GazeLineWorldSky" )
 end )

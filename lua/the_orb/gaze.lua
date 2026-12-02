@@ -8,6 +8,7 @@ local CurTime = CurTime
 local math_Clamp = math.Clamp
 
 gaze.riseDuration = 21.15
+gaze.arrivalProgress = 0.04
 gaze.lockProgress = 0.7
 gaze.intensifyProgress = 0.88
 gaze.screamSound = "ambient/levels/citadel/citadel_ambient_scream_loop1.wav"

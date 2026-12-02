@@ -33,30 +33,36 @@ local edgeRoots = {
 
 local planeRoots = {
     count = 5,
-    stagger = 0.003,
+    latestStart = 0.008,
     angleJitter = 0.3,
     turnsBetweenRoots = 2,
     reach = 0.9,
-    attractorCandidates = 4500,
-    nearKillDistance = 0.028,
+    attractorCandidates = 1500,
+    nearKillDistance = 0.05,
     farKillDistance = 0.08,
     influenceRadius = 0.3,
 }
 
 local growth = {
-    stepLength = 0.028,
-    kink = math.rad( 20 ),
-    maxChildren = 3,
-    maxRounds = 200,
-    chainStride = 3,
-    forkPause = 0.0025,
-    delayPerRootLength = 0.016,
-    capSides = 4,
-    capRaggedness = 0.3,
+    stepLength = 0.012,
+    kink = math.rad( 6 ),
+    turnShare = 0.35,
+    waveSize = math.rad( 8 ),
+    waveFrequency = 25,
+    maxChildren = 2,
+    maxRounds = 450,
+    shortestForkPause = 0.002,
+    longestForkPause = 0.008,
+    hesitationChance = 0.06,
+    shortestHesitation = 0.001,
+    longestHesitation = 0.003,
+    delayPerLength = 0.026,
+    widthSlope = 3,
+    capSides = 6,
 }
 
 local splinters = {
-    chance = 0.12,
+    chance = 0.03,
     minAngle = math.rad( 30 ),
     maxAngle = math.rad( 150 ),
     minReach = 4,
@@ -74,7 +80,7 @@ local border = {
 
 local planeFieldSize = 2048
 local edgeFieldSize = 1024
-local fieldScale = 4
+local fieldScale = 2
 
 -- the engine rounds the reference to a multiple of 1 / 255
 local alphaTestReference = 51 / 255
@@ -175,20 +181,18 @@ local function blendQueuedTriangles( blendFunction )
     cornerValueCount = 0
 end
 
-local function rimPoint( x, y, angle, radius, raggedness )
-    local reach = radius * ( 1 + math_Rand( -raggedness, raggedness ) )
-
-    return x + math_cos( angle ) * reach, y + math_sin( angle ) * reach
+local function rimPoint( x, y, angle, radius )
+    return x + math_cos( angle ) * radius, y + math_sin( angle ) * radius
 end
 
-local function addCone( x, y, peak, radius, sides, raggedness )
+local function addCone( x, y, peak, radius, sides )
     local firstAngle = math_Rand( 0, tau )
     local angleStep = tau / sides
-    local firstX, firstY = rimPoint( x, y, firstAngle, radius, raggedness )
+    local firstX, firstY = rimPoint( x, y, firstAngle, radius )
     local previousX, previousY = firstX, firstY
 
     for side = 1, sides - 1 do
-        local rimX, rimY = rimPoint( x, y, firstAngle + side * angleStep, radius, raggedness )
+        local rimX, rimY = rimPoint( x, y, firstAngle + side * angleStep, radius )
 
         addTriangle( x, y, peak, previousX, previousY, 0, rimX, rimY, 0 )
         previousX, previousY = rimX, rimY
@@ -211,7 +215,7 @@ local function addRidge( x1, y1, peak1, x2, y2, peak2 )
     local alongX = x2 - x1
     local alongY = y2 - y1
     local length = math_sqrt( alongX * alongX + alongY * alongY )
-    local reachPerPeak = 1 / ( length * fieldScale )
+    local reachPerPeak = 1 / ( length * fieldScale * growth.widthSlope )
     local reachX = -alongY * reachPerPeak
     local reachY = alongX * reachPerPeak
 
@@ -239,8 +243,10 @@ end
 ---@field childCount number[]
 ---@field lastChild number[]
 ---@field pathLength number[] distance along the branches from the root
----@field pause number[] burn spent waiting at the forks on the way from the root
+---@field pause number[] burn spent waiting at forks and hesitations on the way from the root
 ---@field rootDelay number[]
+---@field heading number[]
+---@field wavePhase number[]
 
 ---@class TheOrbRift.Attractors points the branch tips grow toward until a branch reaches them
 ---@field count number
@@ -262,6 +268,8 @@ local function newTree()
         pathLength = {},
         pause = {},
         rootDelay = {},
+        heading = {},
+        wavePhase = {},
     }
 end
 
@@ -282,20 +290,24 @@ local function addNode( tree, x, y, parent )
     return node
 end
 
-local function addRoot( tree, x, y, rootDelay )
+local function addRoot( tree, x, y, heading, rootDelay )
     local node = addNode( tree, x, y, 0 )
 
     tree.pathLength[node] = 0
     tree.rootDelay[node] = rootDelay
+    tree.heading[node] = heading
+    tree.wavePhase[node] = math_Rand( 0, tau )
 end
 
-local function addChild( tree, parent, x, y )
+local function addChild( tree, parent, x, y, heading )
     local node = addNode( tree, x, y, parent )
 
     tree.childCount[parent] = tree.childCount[parent] + 1
     tree.lastChild[parent] = node
     tree.pathLength[node] = tree.pathLength[parent] + growth.stepLength
     tree.rootDelay[node] = tree.rootDelay[parent]
+    tree.heading[node] = heading
+    tree.wavePhase[node] = tree.wavePhase[parent]
 end
 
 local function findLongestChildren( tree )
@@ -323,8 +335,11 @@ local function pauseSideBranches( tree )
         local parent = tree.parent[node]
         local continuesParent = parent == 0 or longestChild[parent] == node
         local pauseBefore = parent == 0 and 0 or tree.pause[parent]
+        local forkPause = math_Rand( growth.shortestForkPause, growth.longestForkPause )
+        local hesitates = math_random() < growth.hesitationChance
+        local hesitation = hesitates and math_Rand( growth.shortestHesitation, growth.longestHesitation ) or 0
 
-        tree.pause[node] = pauseBefore + ( continuesParent and 0 or growth.forkPause )
+        tree.pause[node] = pauseBefore + ( continuesParent and 0 or forkPause ) + hesitation
     end
 end
 
@@ -416,13 +431,17 @@ local function sproutNode( tree, node, pullX, pullY )
     if hasNoPull then return end
     if tree.childCount[node] >= growth.maxChildren then return end
 
-    local heading = math.atan2( pullY, pullX ) + math_Rand( -growth.kink, growth.kink )
+    local comingFrom = tree.heading[node]
+    local turnTowardPull = math.AngleDifference( math.deg( math.atan2( pullY, pullX ) ), math.deg( comingFrom ) )
+    local wave = math_sin( tree.pathLength[node] * growth.waveFrequency + tree.wavePhase[node] )
+    local kink = math_Rand( -growth.kink, growth.kink )
+    local heading = comingFrom + math.rad( turnTowardPull ) * growth.turnShare + wave * growth.waveSize + kink
     local x = tree.x[node] + math_cos( heading ) * growth.stepLength
     local y = tree.y[node] + math_sin( heading ) * growth.stepLength
 
     if isNearLastChild( tree, node, x, y ) then return end
 
-    addChild( tree, node, x, y )
+    addChild( tree, node, x, y, heading )
 end
 
 local function growTowardAttractors( tree, attractors, influenceRadius )
@@ -452,7 +471,7 @@ local function growTowardAttractors( tree, attractors, influenceRadius )
 end
 
 local function peakAt( tree, node )
-    local lengthDelay = growth.delayPerRootLength * math_sqrt( tree.pathLength[node] )
+    local lengthDelay = growth.delayPerLength * tree.pathLength[node]
     local delay = tree.rootDelay[node] + lengthDelay + tree.pause[node]
 
     return math_max( 0, 1 - delay * fieldScale )
@@ -467,7 +486,7 @@ local function addJoint( tree, node, from, peak )
     local isTip = tree.childCount[node] == 0
 
     addRidge( fromX, fromY, peakAt( tree, from ), x, y, peak )
-    addCone( x, y, peak, peak / fieldScale, growth.capSides, growth.capRaggedness )
+    addCone( x, y, peak, peak / ( fieldScale * growth.widthSlope ), growth.capSides )
 
     if isTip then
         addSplinter( x, y, peak, heading, math_Rand( splinters.tipMinReach, splinters.tipMaxReach ) )
@@ -482,23 +501,13 @@ local function addJoint( tree, node, from, peak )
 end
 
 local function addTree( tree )
-    local jointBehind = {}
-    local stepsFromJoint = {}
-
     pauseSideBranches( tree )
 
     for node = 1, tree.count do
         local parent = tree.parent[node]
-        local isRoot = parent == 0
-        local steps = isRoot and 0 or stepsFromJoint[parent] + 1
-        local isJoint = isRoot or tree.childCount[node] ~= 1 or steps >= growth.chainStride
-        local from = isRoot and node or jointBehind[parent]
         local peak = peakAt( tree, node )
 
-        jointBehind[node] = isJoint and node or from
-        stepsFromJoint[node] = isJoint and 0 or steps
-
-        if isJoint and not isRoot and peak > 0 then addJoint( tree, node, from, peak ) end
+        if parent ~= 0 and peak > 0 then addJoint( tree, node, parent, peak ) end
     end
 end
 
@@ -530,7 +539,7 @@ local function paintPlaneShapes( orbRadius )
         local x = math_cos( angle ) * orbRadius
         local y = math_sin( angle ) * orbRadius
 
-        addRoot( tree, x, y, ( root - 1 ) * planeRoots.stagger )
+        addRoot( tree, x, y, angle, math_Rand( 0, planeRoots.latestStart ) )
     end
 
     scatterPlaneAttractors( attractors, orbRadius )
@@ -589,8 +598,9 @@ local function paintEdgeShapes( aspect )
 
     for _ = 1, edgeRoots.count do
         local x, y = screenBorderPoint( aspect, 0 )
+        local towardCenter = math.atan2( -y, -x )
 
-        addRoot( tree, x, y, math_Rand( 0, edgeRoots.delayJitter ) )
+        addRoot( tree, x, y, towardCenter, math_Rand( 0, edgeRoots.delayJitter ) )
     end
 
     for _ = 1, edgeRoots.attractorCount do

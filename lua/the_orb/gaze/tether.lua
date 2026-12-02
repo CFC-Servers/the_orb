@@ -34,7 +34,15 @@ local render_ResetModelLighting = render.ResetModelLighting
 
 local tau = math.pi * 2
 local fullShade = 255
-local arrivalProgress = 0.04
+local overheadLevelLength = 0.03
+local reachProgress = 0.16
+local extendedAtReach = 0.5
+local searchRadius = 26
+local searchLowReach = 0.6
+local searchSpeed = 9
+local searchRateX = 1
+local searchRateY = 1.3
+local searchRateZ = 0.8
 
 local headBone = "ValveBiped.Bip01_Head1"
 local eyeLift = 3
@@ -50,15 +58,15 @@ local dashCount = 3
 local dashLength = 0.12
 local dashSlowestRate = 0.3
 local dashFastestRate = 0.5
+local dashFadeSpan = 0.06
 
 local flakeSizePower = 3
-local flakeLargest = 5
+local flakeLongest = 5
 local flakeSlimmestWaist = 0.2
 local flakeFattestWaist = 0.7
 local flakeMostLopsided = 0.35
 local flakeCount = 90
-local fewestFlakes = 2
-local flakeGrowthPower = 2
+local flakeGrowthPower = 1.5
 local flakeSlowestRate = 0.25
 local flakeFastestRate = 0.5
 local flakeEasePower = 3
@@ -103,7 +111,12 @@ local rimAngles = Angle()
 local now = 0
 local arrival = 0
 local growth = 0
-local conversion = 0
+local reach = 0
+local extension = 0
+local searching = 0
+local claim = 0
+local taking = 0
+local dashFade = 0
 
 local sideX, sideY, sideZ = 0, 0, 0
 local riseX, riseY, riseZ = 0, 0, 0
@@ -141,7 +154,7 @@ local function buildFlakes()
             startZ = math_Rand( bodyBottom, bodyTop ),
             endSide = math_cos( endAngle ) * endReach,
             endRise = math_sin( endAngle ) * endReach,
-            length = Lerp( size, flakeShortest, flakeLargest ),
+            length = Lerp( size, flakeShortest, flakeLongest ),
             width = Lerp( size, flakeNarrowest, flakeWidest ),
             waist = math_Rand( flakeSlimmestWaist, flakeFattestWaist ),
             lopsided = math_Rand( flakeMostLopsided, 1 ),
@@ -157,9 +170,14 @@ buildFlakes()
 
 local function startFrame( orb, progress )
     now = CurTime()
-    arrival = math_min( progress / arrivalProgress, 1 )
+    arrival = math_min( progress / gaze.arrivalProgress, 1 )
     growth = math_min( progress / gaze.intensifyProgress, 1 )
-    conversion = math_min( progress / gaze.lockProgress, 1 )
+    reach = math_min( progress / reachProgress, 1 )
+    extension = math_min( reach / extendedAtReach, 1 )
+    searching = math_min( ( 1 - reach ) / ( 1 - extendedAtReach ), 1 )
+    claim = math_Clamp( ( progress - reachProgress ) / ( gaze.lockProgress - reachProgress ), 0, 1 )
+    taking = math_Clamp( ( progress - gaze.lockProgress ) / ( 1 - gaze.lockProgress ), 0, 1 )
+    dashFade = math_min( math.abs( progress - gaze.lockProgress ) / dashFadeSpan, 1 )
 
     tint:Set( orb:GetEnergyColor() )
     tint:Div( fullShade )
@@ -201,14 +219,15 @@ end
 local function drawBody( ply, material, blend, flatLight )
     applyLook( material, blend, flatLight )
     ply:DrawModel()
-    render.ModelMaterialOverride()
 
     local hasPacOutfit = ply.pac_is_drawing and gaze.drawsPacOutfits:GetBool()
     if hasPacOutfit then drawPacOutfit( ply, material, blend, flatLight ) end
+
+    render.ModelMaterialOverride()
 end
 
 local function drawSilhouette( ply )
-    local darkness = victimDarkest * conversion ^ victimDarkenPower * arrival
+    local darkness = victimDarkest * claim ^ victimDarkenPower
 
     render.SetStencilReferenceValue( victimMark )
     render.SetStencilCompareFunction( STENCIL_ALWAYS )
@@ -230,16 +249,16 @@ local function drawRim( ply )
     rimAngles.y = rimAngles.y + rimShift
 
     cam_Start3D( EyePos(), rimAngles )
-    drawBody( ply, flatMat, conversion * arrival, rimLight )
+    drawBody( ply, flatMat, claim, rimLight )
     cam_End3D()
 end
 
 local function drawClimbingLines( ply, headZ, feetZ )
-    local clipHeight = Lerp( conversion, headZ + linesStartAboveHead, feetZ )
+    local clipHeight = Lerp( claim, headZ + linesStartAboveHead, feetZ )
     local wasClipping = render.EnableClipping( true )
 
     render.PushCustomClipPlane( worldUp, clipHeight )
-    drawBody( ply, linesMat, Lerp( conversion, linesFaintest, 1 ) * arrival )
+    drawBody( ply, linesMat, Lerp( claim, linesFaintest, 1 ) )
 
     render.PopCustomClipPlane()
     render.EnableClipping( wasClipping )
@@ -249,7 +268,6 @@ local function drawVictim( ply, headZ, feetZ )
     local blend = render.GetBlend()
 
     orbDraw.startStencil()
-    render.SuppressEngineLighting( true )
 
     drawSilhouette( ply )
     drawRim( ply )
@@ -258,7 +276,6 @@ local function drawVictim( ply, headZ, feetZ )
 
     drawClimbingLines( ply, headZ, feetZ )
 
-    render.SuppressEngineLighting( false )
     render_MaterialOverride()
     render_SetBlend( blend )
 end
@@ -268,14 +285,16 @@ local function aimAcrossOrb( orbPos, head )
     axis:Sub( head )
     axis:Normalize()
 
-    local side = axis:Cross( worldUp )
-    if side:LengthSqr() < 0.001 then side:SetUnpacked( 1, 0, 0 ) end
-    side:Normalize()
+    local axisX, axisY, axisZ = axis:Unpack()
+    local levelLength = math_sqrt( axisX * axisX + axisY * axisY )
+    local isOrbOverhead = levelLength < overheadLevelLength
 
-    local rise = axis:Cross( side )
+    sideX, sideY, sideZ = 1, 0, 0
+    if not isOrbOverhead then sideX, sideY = axisY / levelLength, -axisX / levelLength end
 
-    sideX, sideY, sideZ = side:Unpack()
-    riseX, riseY, riseZ = rise:Unpack()
+    riseX = axisY * sideZ - axisZ * sideY
+    riseY = axisZ * sideX - axisX * sideZ
+    riseZ = axisX * sideY - axisY * sideX
 end
 
 local function setPath( path, head, orbPos, spread )
@@ -299,20 +318,38 @@ local function lineVertex( along, shade, alpha )
     paintVertex( x, y, z, shade, alpha )
 end
 
+local function dashPoint( travelled )
+    local towardOrb = math_Clamp( travelled, 0, 1 )
+    local along = taking > 0 and towardOrb or 1 - towardOrb
+
+    return math_max( along, 1 - extension )
+end
+
+local function searchAroundVictim( strand )
+    if searching <= 0 then return end
+
+    local radius = searchRadius * searching
+    local angle = now * strand.rate * searchSpeed + strand.phase * tau
+
+    lineStartX = lineStartX + math_sin( angle * searchRateX ) * radius
+    lineStartY = lineStartY + math_sin( angle * searchRateY + strand.phase ) * radius
+    lineStartZ = lineStartZ + math_cos( angle * searchRateZ ) * radius * searchLowReach
+end
+
 local function drawStrand( strand, fade )
     local slide = ( now * strand.rate + strand.phase ) % 1
     local glow = fullShade * strand.heat
     local alpha = fullShade * fade
 
-    lineVertex( 0, glow * strandRestShade, alpha * strandRestAlpha )
+    lineVertex( 1 - extension, glow * strandRestShade, alpha * strandRestAlpha )
     lineVertex( 1, glow * strandRestShade, alpha * strandRestAlpha )
 
     for dash = 0, dashCount do
         local front = ( dash + slide ) / dashCount
         local tail = front - dashLength
 
-        lineVertex( math_Clamp( tail, 0, 1 ), glow * strandRestShade, 0 )
-        lineVertex( math_min( front, 1 ), glow, alpha )
+        lineVertex( dashPoint( tail ), glow * strandRestShade, 0 )
+        lineVertex( dashPoint( front ), glow, alpha * dashFade )
     end
 end
 
@@ -323,6 +360,7 @@ local function drawStrands( head, orbPos, spread, shown )
 
     for i = 1, shownCount do
         setPath( strands[i], head, orbPos, spread )
+        searchAroundVictim( strands[i] )
         drawStrand( strands[i], math_min( shown - i + 1, 1 ) )
     end
 
@@ -360,14 +398,19 @@ local function drawFlake( flake, fade, eyeX, eyeY, eyeZ )
     local alpha = fullShade * fade * math_min( age / flakeFadeIn, 1 )
     local glow = fullShade * flake.heat
 
+    local wideX, wideY, wideZ = acrossX * halfWidth, acrossY * halfWidth, acrossZ * halfWidth
+    local narrowX, narrowY, narrowZ = acrossX * narrowHalf, acrossY * narrowHalf, acrossZ * narrowHalf
+
     paintVertex( tipX, tipY, tipZ, glow, alpha )
-    paintVertex( waistX + acrossX * halfWidth, waistY + acrossY * halfWidth, waistZ + acrossZ * halfWidth, 0, alpha )
+    paintVertex( waistX + wideX, waistY + wideY, waistZ + wideZ, 0, alpha )
     paintVertex( tipX - aimX * length, tipY - aimY * length, tipZ - aimZ * length, 0, 0 )
-    paintVertex( waistX - acrossX * narrowHalf, waistY - acrossY * narrowHalf, waistZ - acrossZ * narrowHalf, 0, alpha )
+    paintVertex( waistX - narrowX, waistY - narrowY, waistZ - narrowZ, 0, alpha )
 end
 
 local function drawFlakes( head, orbPos, spread, shown )
     local shownCount = math_ceil( shown )
+    if shownCount == 0 then return end
+
     local eyeX, eyeY, eyeZ = EyePos():Unpack()
 
     mesh_Begin( MATERIAL_QUADS, shownCount )
@@ -384,11 +427,10 @@ local function drawStream( orb, head )
     local orbPos = orb:GetPos()
     local spread = orb:GetBallRadius() * growth
     local shownStrands = Lerp( growth, fewestStrands, strandCount ) * arrival
-    local shownFlakes = Lerp( growth ^ flakeGrowthPower, fewestFlakes, flakeCount ) * arrival
+    local shownFlakes = flakeCount * taking ^ flakeGrowthPower
 
     aimAcrossOrb( orbPos, head )
 
-    emberMat:SetFloat( "$alpha", 1 )
     render_SetMaterial( emberMat )
 
     drawStrands( head, orbPos, spread * strandSpread, shownStrands )
