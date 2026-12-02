@@ -27,6 +27,11 @@ local noiseSoundLevel = 120
 local screamDelay = 8
 local gazeDsp = 16
 local noDsp = 0
+local droneSound = "ambient/levels/citadel/zapper_ambient_loop1.wav"
+local droneStartVolume = 0.01
+local droneGrowthPower = 0.7
+local droneStartPitch = 90
+local droneEndPitch = 60
 local chantStartVolume = 0.1
 local chantFadeDuration = 0.5
 local chantFullVolumeDistance = 3000
@@ -52,10 +57,27 @@ local lockedSharpenDistance = 2
 
 local tranceAnimationStart = 0.1
 
+local dullestSaturation = 0.15
+local dullestContrast = 0.845
+local dullestBrightness = -0.16
+
+local worldDulling = {
+    ["$pp_colour_addr"] = 0,
+    ["$pp_colour_addg"] = 0,
+    ["$pp_colour_addb"] = 0,
+    ["$pp_colour_mulr"] = 0,
+    ["$pp_colour_mulg"] = 0,
+    ["$pp_colour_mulb"] = 0,
+    ["$pp_colour_colour"] = 1,
+    ["$pp_colour_contrast"] = 1,
+    ["$pp_colour_brightness"] = 0,
+}
+
 local chantSound
 local fadingChant
 local screamSound
 local passiveNoise
+local drone
 
 local isGazing = false
 
@@ -73,6 +95,11 @@ local function updateGazeSounds( intensity )
 
     if passiveNoise:IsPlaying() then
         passiveNoise:ChangeVolume( intensity * peakNoiseVolume, 0 )
+    end
+
+    if drone and drone:IsPlaying() then
+        drone:ChangeVolume( intensity ^ droneGrowthPower, 0 )
+        drone:ChangePitch( Lerp( intensity, droneStartPitch, droneEndPitch ), 0 )
     end
 end
 
@@ -152,10 +179,22 @@ local function screenEffects()
     end
 end
 
+local function dullWorld( progress )
+    local dulled = math.min( progress / gaze.lockProgress, 1 )
+
+    worldDulling["$pp_colour_colour"] = Lerp( dulled, 1, dullestSaturation )
+    worldDulling["$pp_colour_contrast"] = Lerp( dulled, 1, dullestContrast )
+    worldDulling["$pp_colour_brightness"] = dullestBrightness * dulled
+
+    DrawColorModify( worldDulling )
+end
+
 local function drawOwnGaze( orb, progress )
     if lineWorld.isDrawingTexture() then return end
 
     local isPartlyBurned = rift.isBurning() and not rift.hasCollapsed()
+
+    if not rift.hasCollapsed() then dullWorld( progress ) end
 
     if isPartlyBurned then
         rift.draw( orb, lineWorld.renderToTexture(), camera.verticalTangent() )
@@ -249,6 +288,10 @@ local function startGazeEffects()
     passiveNoise:PlayEx( loopStartVolume, loopPitch )
     passiveNoise:SetSoundLevel( noiseSoundLevel )
 
+    drone = drone or CreateSound( LocalPlayer(), droneSound )
+    drone:PlayEx( droneStartVolume, droneStartPitch )
+    drone:SetSoundLevel( noiseSoundLevel )
+
     timer.Create( "TheOrb_DelayScreaming", screamDelay, 1, startScreaming )
 
     LocalPlayer():SetDSP( gazeDsp, false )
@@ -286,6 +329,7 @@ local function stopGazeEffects()
 
     screamSound:Stop()
     passiveNoise:Stop()
+    if drone then drone:Stop() end
     LocalPlayer():SetDSP( noDsp, true )
 
     rift.close()

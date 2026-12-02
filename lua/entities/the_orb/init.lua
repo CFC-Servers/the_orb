@@ -116,7 +116,7 @@ end
 
 function ENT:BroadcastZap( target, isDrain )
     local recipients = RecipientFilter()
-    recipients:AddPVS( target:GetPos() )
+    recipients:AddPVS( target:WorldSpaceCenter() )
 
     net.Start( "TheOrb_Zap" )
     net.WriteEntity( self )

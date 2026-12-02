@@ -17,7 +17,7 @@ end
 local gaze = TheOrbGaze
 
 local graceDuration = 1.25
-local decayDuration = 0.4
+local decayDuration = 3
 local riseRate = 1 / gaze.riseDuration
 local decayRate = -1 / decayDuration
 

@@ -60,10 +60,10 @@ local pacing = {
 
 local collapse = {
     sounds = { "physics/concrete/concrete_break2.wav", "physics/concrete/concrete_break3.wav" },
-    shatterSound = "physics/glass/glass_largesheet_break1.wav",
+    thumpSound = "ambient/machines/thumper_hit.wav",
     soundLevel = 75,
     crackPitch = 51,
-    shatterPitch = 55,
+    thumpPitch = 85,
     shake = 9.5,
     shakeFrequency = 40,
     shakeDuration = 0.15,
@@ -97,7 +97,8 @@ local ember = {
 }
 
 local edgeStrength = 0.02
-local edgeStartProgress = 0.18
+local edgeStartProgress = burnStartProgress
+local edgeGrowthPower = 2
 local edgeProgressSpan = gaze.lockProgress - edgeStartProgress
 local edgeDormant = -( emberWidth + charWidth )
 
@@ -241,7 +242,7 @@ local function startCollapse()
     collapsedAt = CurTime()
 
     ply:EmitSound( crackSound, collapse.soundLevel, collapse.crackPitch )
-    ply:EmitSound( collapse.shatterSound, collapse.soundLevel, collapse.shatterPitch )
+    ply:EmitSound( collapse.thumpSound, collapse.soundLevel, collapse.thumpPitch )
 
     util.ScreenShake( ply:GetPos(), collapse.shake, collapse.shakeFrequency, collapse.shakeDuration, 0 )
 end
@@ -268,7 +269,7 @@ local function edgeBurnAt( progress )
 
     local crept = ( progress - edgeStartProgress ) / edgeProgressSpan
 
-    return edgeStrength * math_min( crept, 1 )
+    return Lerp( math_min( crept, 1 ) ^ edgeGrowthPower, edgeDormant, edgeStrength )
 end
 
 ---@param progress number
@@ -282,13 +283,11 @@ function rift.update( progress )
     hasCollapsed = isCollapsing
     lastProgress = progress
 
-    local target = isReceding and pacing.dormantBurn or burnAt( progress )
     local speed = isRushing and pacing.rushSpeed or pacing.creepSpeed
     local tickInterval = engine.TickInterval()
-    local edgeCreep = math.Approach( edgeShown, edgeBurnAt( progress ), pacing.creepSpeed * tickInterval )
 
-    burnShown = math.Approach( burnShown, target, speed * tickInterval )
-    edgeShown = isReceding and edgeDormant or edgeCreep
+    burnShown = math.Approach( burnShown, burnAt( progress ), speed * tickInterval )
+    edgeShown = math.Approach( edgeShown, edgeBurnAt( progress ), pacing.creepSpeed * tickInterval )
 end
 
 ---@return boolean
